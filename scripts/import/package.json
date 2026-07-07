@@ -1,0 +1,12 @@
+{
+  "name": "@scalyns/import",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "normalize": "tsx normalize-and-classify.ts"
+  },
+  "dependencies": {
+    "tsx": "^4.0.0"
+  }
+}

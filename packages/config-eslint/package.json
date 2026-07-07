@@ -1,0 +1,15 @@
+{
+  "name": "@scalyns/config-eslint",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./base": "./base.mjs"
+  },
+  "scripts": {
+    "build": "node -e \"process.exit(0)\"",
+    "lint": "eslint .",
+    "typecheck": "node -e \"process.exit(0)\"",
+    "clean": "rimraf dist .turbo"
+  }
+}

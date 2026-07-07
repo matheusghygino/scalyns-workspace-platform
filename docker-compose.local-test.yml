@@ -1,0 +1,66 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: scalyns-postgres-local-test
+    restart: unless-stopped
+    ports:
+      - "55432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: scalyns_local_test
+    volumes:
+      - scalyns-local-test-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    image: matheushygino/scalyns-api:local-test
+    container_name: scalyns-api-local-test
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/scalyns_local_test
+      SESSION_TTL_DAYS: 7
+      COOKIE_SECURE: "false"
+      CSRF_SECRET: local-test-csrf-secret-change-before-real-deploy
+      SECRETS_ENCRYPTION_KEY: local-test-secrets-encryption-key-32
+      TRUSTED_ORIGINS: http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001
+    command: sh -c "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"
+
+  crm-web:
+    image: matheushygino/scalyns-crm-web:local-test
+    container_name: scalyns-crm-web-local-test
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3001:80"
+
+  platform-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: scalyns-platform-web-local-test
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+    environment:
+      VITE_API_URL: http://localhost:4000
+      VITE_CRM_URL: http://localhost:3001
+      VITE_PLATFORM_URL: http://localhost:3000
+    command: pnpm --filter @scalyns/platform-web dev
+
+volumes:
+  scalyns-local-test-pgdata:

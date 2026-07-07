@@ -1,0 +1,192 @@
+id	title	description	lead_value	status	lost_reason	closed_at	user_id	person_id	lead_source_id	lead_type_id	lead_pipeline_id	lead_pipeline_stage_id	created_at	updated_at	expected_close_date
+44	Severine Beltramo	Cliente	0.0000	1	NULL	NULL	NULL	42	4	3	7	38	2025-12-04 05:02:07	2026-02-08 08:04:46	NULL
+45	Vianni Gomes		0.0000	1	NULL	NULL	NULL	43	4	3	7	38	2025-12-04 05:04:31	2026-02-08 08:04:47	NULL
+46	Noah Saint-Pierre		0.0000	1	NULL	NULL	NULL	44	5	3	7	38	2025-12-04 05:07:12	2026-02-08 08:04:48	NULL
+47	Matthew Taylor		0.0000	1	NULL	NULL	NULL	45	5	3	7	38	2025-12-04 05:11:18	2026-02-08 08:04:48	NULL
+48	Anna Ronan		0.0000	1	NULL	NULL	NULL	46	5	3	7	38	2025-12-04 05:12:54	2026-02-08 08:04:49	NULL
+49	Natalia Cadavid		825.0000	1	NULL	NULL	NULL	47	2	1	7	38	2025-12-04 19:22:14	2026-02-08 08:04:50	NULL
+50	Kristena Washington		0.0000	1	NULL	2026-02-06 00:57:56	NULL	48	2	3	6	36	2025-12-04 19:31:09	2026-02-06 01:20:29	NULL
+51	Alvina Shafique		0.0000	1	NULL	NULL	NULL	49	2	3	7	38	2025-12-04 19:38:51	2026-02-08 08:04:50	NULL
+52	Ashley Forbes		2340.0000	1	NULL	NULL	NULL	50	5	3	7	38	2025-12-04 19:53:12	2026-02-08 08:04:51	NULL
+53	Teja Muppalla		0.0000	1	NULL	NULL	NULL	51	2	3	7	38	2025-12-04 21:30:35	2026-02-08 08:04:52	NULL
+56	Tricia Caldbeck	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	53	5	3	7	38	2025-12-05 06:51:05	2026-02-08 08:04:53	NULL
+57	Ashley Dubois	Move In, Post Construction deep cleaning Booked	150.0000	1	NULL	2026-02-06 00:57:49	NULL	54	2	3	7	38	2025-12-05 06:55:04	2026-02-08 08:05:14	NULL
+58	Esther Comitas		0.0000	1	NULL	2026-02-06 00:57:47	NULL	55	2	3	7	38	2025-12-05 06:59:34	2026-02-08 08:05:14	NULL
+59	Lucas Auclair		150.0000	1	NULL	2026-02-06 00:57:48	NULL	56	2	3	7	38	2025-12-05 07:03:23	2026-02-08 08:05:14	NULL
+60	Reba Knickerbocker		415.0000	1	NULL	2026-02-06 00:57:46	NULL	57	2	3	7	38	2025-12-05 07:07:48	2026-02-08 08:05:14	NULL
+61	Jason Tata		150.0000	1	NULL	2026-02-06 00:57:45	NULL	58	5	3	7	38	2025-12-05 07:11:55	2026-02-08 08:05:14	NULL
+62	Naveen Batra		319.5000	1	NULL	2026-02-06 00:57:44	NULL	59	2	3	7	38	2025-12-05 07:15:24	2026-02-08 08:05:14	NULL
+63	Kristen Chamberlain		873.8300	1	NULL	2026-02-06 00:57:43	NULL	60	4	3	7	38	2025-12-05 07:20:50	2026-02-08 08:05:14	NULL
+64	Richard Sanders		150.0000	1	NULL	2026-02-06 00:57:42	NULL	61	4	1	7	38	2025-12-05 07:24:58	2026-02-08 08:05:14	NULL
+65	Ellie Wildhagen		450.0000	1	NULL	2026-02-06 00:57:41	NULL	62	3	3	7	38	2025-12-05 07:27:19	2026-02-08 08:05:14	NULL
+66	James Marinelli		958.5000	1	NULL	2026-02-06 01:08:50	NULL	63	3	1	6	42	2025-12-05 07:30:10	2026-02-06 01:08:50	NULL
+67	Chris Centrella		240.0000	1	NULL	2026-02-06 01:08:50	NULL	64	5	3	6	42	2025-12-05 07:32:27	2026-02-06 01:08:50	NULL
+68	Jeff Guzzi		150.0000	1	NULL	NULL	NULL	65	5	3	6	36	2025-12-05 07:42:44	2026-02-06 01:10:17	NULL
+69	Jillian Winniman		350.0000	1	NULL	2026-02-06 01:08:52	NULL	66	2	3	6	42	2025-12-05 07:44:20	2026-02-06 01:08:52	NULL
+70	Chris Williams - Herlihy Park	Chris is looking for ongoing cleaning services for Herlihy Park, a public facility used for baseball, soccer, and other activities.\n\nService Requested\n*Cleaning of 3 bathrooms\n\n*Trash and recycling removal throughout the facility\n\n*Service needed twice per week once the spring season begins\n\nProperty Details\nFacility: Herlihy Park\nHe said no exact building number exists but mentioned “207 River Road” can be used as a reference point for locating the facility.\n\nChris would like to schedule a walkthrough to show the bathrooms, trash areas, and overall scope. Preferred walkthrough date & time:\nNext Wednesday at 3:30 PM\nThursday may also work for him if needed.	0.0000	1	NULL	NULL	NULL	67	1	1	7	38	2025-12-05 07:48:00	2026-02-08 08:05:14	NULL
+73	Matheus Teste		0.0000	1	NULL	NULL	NULL	70	2	2	7	38	2025-12-05 09:03:36	2026-02-08 08:05:14	NULL
+76	Commercial Cleaning		0.0000	1	NULL	NULL	NULL	73	3	1	7	38	2025-12-05 23:00:15	2026-02-08 08:05:14	NULL
+77	Anthony Broker	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	74	5	3	7	38	2025-12-10 19:06:01	2026-02-08 08:05:14	NULL
+78	Ingrid Collins	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	75	5	3	7	38	2025-12-13 04:26:33	2026-02-08 08:05:14	NULL
+80	Annette Langan	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	77	5	3	7	38	2025-12-13 23:57:14	2026-02-08 08:05:14	NULL
+81	Move In Deep Cleaning	Initial Move In Deep Cleaning Scheduled for the 12th of December.	801.0000	1	NULL	NULL	NULL	78	2	3	7	38	2025-12-15 19:11:02	2026-02-08 08:05:14	NULL
+82	Initial Deep Cleaning on the 11th and Afterwards Monthly $170		625.0000	1	NULL	NULL	NULL	79	2	3	7	38	2025-12-15 19:16:34	2026-02-08 08:05:14	NULL
+83	Deep Cleaning of kitchen and Bathroom	Needed a cleaning that same day but we didn´t have availability.	150.0000	1	NULL	NULL	NULL	80	2	3	7	38	2025-12-15 21:18:25	2026-02-08 08:05:14	NULL
+84	Oscar Aguilar	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	81	5	3	7	38	2025-12-16 05:59:37	2026-02-08 08:05:14	NULL
+85	Sarah Kelly	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	82	5	3	7	38	2025-12-17 03:08:39	2026-02-08 08:05:14	NULL
+86	Susan Santiago	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	83	5	3	7	38	2025-12-21 21:53:54	2026-02-08 08:05:14	NULL
+88	roderick Smith	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	85	5	3	7	38	2025-12-25 13:13:22	2026-02-08 08:05:14	NULL
+89	Cheryl Williams	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	86	5	3	7	38	2025-12-28 16:48:02	2026-02-08 08:05:14	NULL
+90	William chapel	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	87	5	3	7	37	2026-01-06 12:59:24	2026-02-12 02:18:07	NULL
+91	Natalie Adams	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	88	5	3	7	37	2026-01-07 23:41:31	2026-02-18 00:34:18	NULL
+95	Ziv Ziv	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	92	5	3	7	37	2026-01-12 03:23:17	2026-02-20 17:44:57	NULL
+97	Christopher Miller	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	94	5	3	7	41	2026-01-20 17:56:18	2026-02-12 02:48:24	NULL
+99	Ernst Ulysse	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	95	5	3	7	37	2026-01-27 03:40:40	2026-02-13 02:00:32	NULL
+100	Cordelia McKusick	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	96	5	3	6	32	2026-01-28 21:57:31	2026-02-18 22:03:06	NULL
+101	Move out Deep Cleaning	Cliente está se mudando no final de março e esta pesquisando orçamentos de limpeza para entrega do apartamento.	975.0000	1	NULL	NULL	4	97	2	3	7	37	2026-01-29 02:04:12	2026-02-18 00:31:45	NULL
+102	Hiercine Ndaie	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	98	5	3	7	37	2026-01-29 07:23:33	2026-02-18 00:27:44	NULL
+103	MOVE-IN DEEP CLEANING + CARPET + COUCH	Novo inquilino se mudando para o apartamento na segunda dia 2 de Fevereiro.\nPrecisa de um Deep clean no apto ate sábado\nTambem tem interesse em carpet cleaning e couch cleaning\nespecificou foco em limpeza dentro de geladeira e fogão (que ja foi explicado que esta incluso no deep cleaning - foi enviado folder com as especificações)\nestá aguardando Estimate DE TODOS OS SERVIÇOS\nEnviou fotos do apartamento	0.0000	1	NULL	NULL	4	99	4	3	7	37	2026-01-29 21:29:35	2026-02-18 00:28:16	NULL
+108	Nicholas Julian - DEEP CLEAN	DEEP CLEAN \nSize 1466 sq ft	750.0000	1	NULL	NULL	4	102	4	3	7	37	2026-01-30 23:45:54	2026-02-11 03:09:41	NULL
+109	Sarah Browning	Lead via formulário integrado	150.0000	1	NULL	NULL	NULL	103	5	3	6	31	2026-02-02 23:33:59	2026-03-18 01:42:54	NULL
+110	Nathali  Colon	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	104	5	3	7	37	2026-02-08 06:41:58	2026-02-20 17:45:44	NULL
+111	DEEP CLEAN		180.0000	1	NULL	NULL	NULL	105	4	3	2	11	2026-02-18 22:21:36	2026-02-25 00:38:20	NULL
+112	Cindy Browning	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	106	5	3	6	31	2026-02-25 04:38:37	2026-03-18 01:43:18	NULL
+113	Rebecca Carreiro	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	107	5	3	2	11	2026-03-02 21:30:03	2026-03-10 00:34:18	NULL
+114	Joan Towne	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	108	5	3	7	37	2026-03-08 03:28:37	2026-03-10 00:43:33	NULL
+116	Judith Sweeney	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	109	5	3	2	11	2026-03-08 06:35:48	2026-03-18 01:59:02	NULL
+117	Adelaida Gomez Figueroa		0.0000	1	NULL	NULL	NULL	110	6	3	2	11	2026-03-09 19:06:48	2026-03-18 02:00:11	NULL
+118	Sarah Sanchez		0.0000	1	NULL	NULL	NULL	111	6	3	2	11	2026-03-09 19:07:40	2026-03-18 01:41:12	NULL
+119	lead teste	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	112	5	3	6	31	2026-03-11 17:48:48	2026-03-11 17:51:37	NULL
+122	teste		0.0000	1	NULL	NULL	NULL	70	1	2	7	37	2026-03-11 17:53:25	2026-03-11 17:53:45	NULL
+123	Reuniao crm		0.0000	1	NULL	NULL	NULL	113	3	3	8	45	2026-03-11 17:59:31	2026-03-11 17:59:31	NULL
+126	Google Local Lead		0.0000	1	NULL	NULL	NULL	115	2	3	2	9	2026-03-11 22:31:53	2026-03-18 01:38:46	NULL
+127	North Shore Rehab Associates	Já tem clean service - um cliente pra entrar em contato no futuro e perguntar se estão buscando nova prestação de serviço.	0.0000	1	NULL	NULL	11	116	4	1	2	13	2026-03-12 03:11:07	2026-05-12 17:50:31	NULL
+128	Focus Physical Therapy - Hadley	Recebi email e encaminhei info, acompanhando.	0.0000	1	NULL	NULL	11	117	4	1	2	13	2026-03-12 03:13:47	2026-05-12 17:50:31	NULL
+129	Skin MD Boston	Passaram email, porém deu e-mail inválido no momento de encaminhar. Ligarei de novo amanha para confirmar.	0.0000	1	NULL	NULL	11	118	4	1	2	13	2026-03-12 03:18:34	2026-05-12 16:34:09	NULL
+130	Laser MD Med Spa	Encaminhei email, acompanhando.	0.0000	1	NULL	NULL	11	116	4	1	2	13	2026-03-12 03:25:26	2026-05-12 16:34:09	NULL
+131	Boston Dermatology & Laser Center	Chamei algumas vezes e ocupado. Tentar em horário diferente.	0.0000	1	NULL	NULL	11	119	4	1	2	13	2026-03-12 03:27:28	2026-05-12 16:34:09	NULL
+132	Skin Care Physicians	Voicemail - deixei o número com o supervisor para retornar a call	0.0000	1	NULL	NULL	11	120	4	1	2	13	2026-03-12 03:29:56	2026-05-12 16:34:09	NULL
+133	Renew Med Spa	Voicemail - deixei numero para retornar e qdo retornaram apresentei os serviços e agradeceram mas sem interesse no momento.	0.0000	1	NULL	NULL	11	121	4	1	2	13	2026-03-12 03:32:08	2026-05-12 16:34:09	NULL
+134	Keller Williams Boston Metro	Dont need clean services - foi a resposta	0.0000	1	NULL	NULL	11	122	4	1	2	13	2026-03-12 03:33:51	2026-05-12 16:34:09	NULL
+135	Compass Real State	Voicemail - deixei meu número de contato mas nao retornaram - amanha ligo again	0.0000	1	NULL	NULL	11	123	4	1	2	13	2026-03-12 03:36:14	2026-05-12 16:34:09	NULL
+136	Bostonian Builders	Voicemail- caiu chamada.\nRetorno amanha.	0.0000	1	NULL	NULL	11	124	4	1	2	13	2026-03-12 03:38:13	2026-05-12 16:34:09	NULL
+137	Armenian Nursing & Rehab Center	Chamada super nice com email de contato.\nEncaminhado e acompanhando.	0.0000	1	NULL	NULL	11	125	4	1	2	13	2026-03-12 03:40:28	2026-05-12 16:34:09	NULL
+138	Boston Home	Linha ocupada, tentarei em diferentes horário amanhã	0.0000	1	NULL	NULL	11	126	4	1	2	13	2026-03-12 03:42:08	2026-05-12 16:34:09	NULL
+139	Benjamin Healthcare Center	Voicemail - deixei número.\nRetorno a call anyways amanhã	0.0000	1	NULL	NULL	11	127	4	1	2	13	2026-03-12 03:43:52	2026-05-12 16:34:29	NULL
+140	Laurel Ridge Rehab & Skilled Care Center	Sem email de contato mas pediram pra retornar chamada e falar com a Sharon que é a responsável amanha a tarde, estará presente.	0.0000	1	NULL	NULL	11	128	4	1	2	13	2026-03-12 03:55:03	2026-05-12 16:34:29	NULL
+141	Alana Lawrence		0.0000	1	NULL	NULL	NULL	129	7	3	2	13	2026-03-12 21:48:03	2026-05-12 16:34:29	NULL
+142	Move Theater	cliente passou contato com numero d telefone pra txting. mandei mssg e liguei, sem atender. acompanhando...\n\n7 days a week\n4 hours aprox\nnights shift	0.0000	1	NULL	NULL	11	130	4	1	2	13	2026-03-13 21:20:49	2026-05-12 16:34:30	NULL
+143	Emerson Colonial Theatre	deixou email e encaminhado, aguardando retorno	0.0000	1	NULL	NULL	11	131	4	1	2	13	2026-03-13 23:40:12	2026-05-12 16:34:30	NULL
+144	Charles Play House	voicemail - deixei numero de contato	0.0000	1	NULL	NULL	11	132	4	1	2	13	2026-03-13 23:53:37	2026-05-12 16:34:30	NULL
+145	Viva Karaoke Studios	voicemail - deixei numero para retornar.\nir acompanhando	0.0000	1	NULL	NULL	11	133	4	1	2	13	2026-03-14 02:19:20	2026-05-12 16:34:30	NULL
+146	Midway Café (Karaoke Nights)	tem interesse mas quando transferem pro responsável a linha fica ocupada, até cair.\nacompanhando e seguir com calls até eventualmente conseguir falar com o responsável.	0.0000	1	NULL	NULL	11	134	4	1	2	13	2026-03-14 02:23:19	2026-05-12 16:34:30	NULL
+147	G2O SPA + SALON	Tem interesse, diretora Denise, retorna na 2a feira.\nLigar de novo na 2a.	0.0000	1	NULL	NULL	11	135	4	1	2	13	2026-03-14 02:26:11	2026-05-12 16:34:30	NULL
+148	Exhale Spa	Gostei muito da conversa com Brian, que informou da ideologia do lugar e penso ter muito pontencial. Ele nao é o responsável pelas decisões porem pegou meu numero para passar pro Operations Manager. (aguardar 1 dia e nao havendo retorno, ligar de novo)	0.0000	1	NULL	NULL	11	136	4	1	2	13	2026-03-14 02:29:56	2026-05-12 16:34:30	NULL
+149	Professional Physical Therapy	tem interesse e me passaram o contato de Julia com um novo telefone para apresentar a proposta. das tentativas que fiz, numero ocupado.	0.0000	1	NULL	NULL	11	137	4	1	2	13	2026-03-14 02:33:24	2026-05-12 16:34:46	NULL
+150	Patricia Griffin	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	138	5	3	2	13	2026-03-16 11:39:24	2026-05-12 17:50:31	NULL
+151	Gina Grosso	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	139	5	3	2	13	2026-03-17 15:35:27	2026-05-12 17:50:31	NULL
+153	iTrip	empresa de aluguel de casas de férias e verão, por temporada. entrei em contato via telefone, Claudia (sócia proprietária) mostrou interesse e necessidade de serviço na modalidade turnover cleaning. enviei proposta por email que Boss Sara preparou.	0.0000	1	NULL	NULL	11	142	4	3	2	22	2026-03-24 12:34:40	2026-05-14 19:30:30	NULL
+154	Red Sky Vacation Rentals	empresa de aluguel de casas de férias e verão (AIRBNB). entrei em contato via telefone, Cher (manager) mostrou interesse nos nossos produtos, dizendo estar aberta a proposta. enviei proposta por email que Boss Sara preparou.	0.0000	1	NULL	NULL	11	143	4	1	2	11	2026-03-24 12:40:42	2026-03-24 12:40:42	NULL
+155	New England Vacation Rentals	empresa de aluguel de casas de férias e verão (AIRBNB). entrei em contato via telefone, Lauren (manager) mostrou interesse em conhecer nossos serviços. enviei proposta por email que Boss Sara preparou.	0.0000	1	NULL	NULL	11	144	4	1	2	11	2026-03-24 15:10:54	2026-03-24 15:10:54	NULL
+156	Aaliyah Lawson	Lead via formulário integrado	720.0000	1	NULL	NULL	NULL	145	5	3	2	9	2026-03-24 21:13:44	2026-03-25 11:07:10	NULL
+157	Larry Radowski	Cliente ligou buscando clean bi weekly - passei info por mssg detalhando deep clean e com valores do initial clean. Em 2a chamada informou q o interesse é pra meados de abril e entrarei em contato na proxima semana, pois tbm informou estar sondando outros lugares. (regiao hight ticket)	750.0000	1	NULL	NULL	11	146	4	3	2	11	2026-03-25 10:24:43	2026-03-25 10:24:43	NULL
+158	Carla  Castellon	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	147	5	3	2	13	2026-04-01 01:56:04	2026-05-12 17:50:31	NULL
+159	Jhonny  Dicardy	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	148	5	3	2	13	2026-04-02 02:47:37	2026-05-12 16:34:46	NULL
+160	Aj Sousa	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	149	5	3	2	13	2026-04-02 04:34:13	2026-05-12 16:34:46	NULL
+161	Wellington Cuello	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	150	5	3	2	13	2026-04-02 10:42:15	2026-05-12 16:34:46	NULL
+162	Andrew Bratsman	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	151	5	3	6	31	2026-04-03 08:48:41	2026-05-12 17:57:34	NULL
+163	Holly Brockmire	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	152	5	3	2	13	2026-04-03 13:28:40	2026-05-12 16:34:46	NULL
+164	Lead teste		0.0000	1	NULL	NULL	NULL	153	4	3	6	31	2026-04-06 16:17:09	2026-04-06 16:20:51	NULL
+165	Cameron Mayer	Sms - Introduction Message sent. Aguardando resposta.	0.0000	1	NULL	NULL	NULL	154	2	1	2	13	2026-04-08 16:33:47	2026-05-12 17:50:31	NULL
+166	James – Cleaning Booked (April 16th) - Aguardando confirmação de horário	Client James confirmed booking for cleaning service scheduled for April 16th. Availability confirmed	0.0000	1	NULL	NULL	NULL	63	4	3	6	31	2026-04-08 17:59:17	2026-05-12 17:57:19	NULL
+167	Evelyn	Client requested company information to review services and reputation. Interested in cleaning services, evaluating options	0.0000	1	NULL	NULL	NULL	155	4	3	2	13	2026-04-09 08:18:00	2026-05-12 17:50:31	NULL
+168	Robin Troquina - Commercial Cleaning (Chesterfield Property)	Commercial client (non-profit organization) with 200-acre property in Chesterfield. Includes dining hall with commercial kitchen and multiple cabins. Potential long-term partnership for event cleaning (retreats, weddings, rentals).	0.0000	1	NULL	NULL	NULL	156	4	1	6	31	2026-04-09 09:44:02	2026-05-12 16:50:20	NULL
+169	James Sears	Outbound lead contacted via phone and text regarding cleaning services. Initial voicemail left on Apr 6 followed by introduction message. Spoke on Apr 9 — client declined services at this time but was polite and receptive. Potential for future re-engagement.	0.0000	1	NULL	NULL	NULL	157	4	3	7	37	2026-04-09 15:30:58	2026-04-09 15:32:09	NULL
+170	Camp Lenox	New inbound lead. Client showed interest in cleaning services and engaged via email and phone. Walkthrough scheduled to assess property size, scope of work, and service frequency.	0.0000	1	NULL	NULL	NULL	158	1	1	2	9	2026-04-09 15:39:47	2026-04-20 21:07:51	NULL
+172	Feauny Health	Outbound cold call to healthcare facility. Attempted contact via phone and voicemail, followed by email outreach introducing cleaning services. Awaiting response from the appropriate contact person.	0.0000	1	NULL	NULL	NULL	160	4	1	2	13	2026-04-09 16:06:05	2026-05-12 17:50:31	NULL
+173	Back Bay Dental Care	Outbound cold call to dental office. Spoke with staff — they currently have a cleaning provider and are satisfied with the service. Contact was polite and professional. Potential for future re-engagement.	0.0000	1	NULL	NULL	NULL	161	4	1	7	37	2026-04-09 16:17:44	2026-04-09 16:21:22	NULL
+174	Workbar Back Bay	Outbound cold call to coworking space. Attempted contact via phone — voicemail left. Followed by email introducing JSM Cleaning Solutions and services. Awaiting response.	0.0000	1	NULL	NULL	NULL	162	1	1	2	13	2026-04-09 16:30:04	2026-05-12 16:34:46	NULL
+175	The Village Works	Outbound cold call to coworking space. Attempted contact via phone — voicemail left. Followed by email outreach introducing JSM Cleaning Solutions. Awaiting response.	0.0000	1	NULL	NULL	NULL	163	1	1	2	13	2026-04-09 16:35:53	2026-05-12 17:50:31	NULL
+176	Idea Space	Outbound cold call to coworking space. Spoke with contact — they are all set with current cleaning services. Interaction was polite. Potential for future re-engagement.	0.0000	1	NULL	NULL	NULL	164	4	2	2	13	2026-04-09 16:42:41	2026-05-12 16:34:46	NULL
+177	New Lead – 8605978541	Contacted by phone. Voicemail left and follow-up text message sent introducing JSM Cleaning Solutions. Awaiting response.	0.0000	1	NULL	NULL	NULL	165	4	3	2	13	2026-04-09 16:53:31	2026-05-12 16:34:46	NULL
+178	Normandy Farms Family Camping Resort	camping - tem um contrato já com clean service e até o final da spring não buscam outro	0.0000	1	NULL	NULL	11	166	4	1	2	13	2026-04-09 20:11:38	2026-05-12 16:34:46	NULL
+179	Lake Manchaug Camping	camping - já tem o serviço mas aceitaram receber proposta por email e foi encaminhada.	0.0000	1	NULL	NULL	11	167	4	1	2	13	2026-04-09 20:14:10	2026-05-12 16:34:46	NULL
+180	Peppermint Park Camping Resort	proposta encaminhada por email, para contato de call posterior	0.0000	1	NULL	NULL	11	168	1	1	2	13	2026-04-09 20:18:32	2026-05-12 16:48:57	NULL
+181	Atlantic Oaks Campground	proposta encaminhada por email, para contato de call posterior	0.0000	1	NULL	NULL	11	169	1	1	2	13	2026-04-09 20:21:18	2026-05-12 16:48:57	NULL
+182	FOGO DE CHÃO	proposta encaminhada por email e contato feito por whats aguardando retorno do dono.	0.0000	1	NULL	NULL	11	170	1	1	2	13	2026-04-09 20:42:47	2026-05-12 16:48:57	NULL
+183	The Mills Retreat	vi solicitação por um grupo no facebook para turnover - encaminhei proposta por email pois nao tem telefone. acompanhar.	0.0000	1	NULL	NULL	11	171	1	1	2	13	2026-04-09 20:46:48	2026-05-12 16:48:57	NULL
+184	Joe Wright	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	172	5	3	2	13	2026-04-10 08:21:13	2026-05-12 16:48:57	NULL
+185	Planet Fitness Boston	Spoke with contact. They showed interest and requested a callback later today to discuss cleaning services.	0.0000	1	NULL	NULL	NULL	173	4	1	2	13	2026-04-10 14:45:31	2026-05-12 16:48:57	NULL
+186	Equinox – Franklin Street	Spoke with contact. They showed interest and requested a callback tomorrow morning.	0.0000	1	NULL	NULL	NULL	174	4	1	7	37	2026-04-10 14:52:10	2026-04-11 10:05:09	NULL
+187	Gentle Dental	Spoke with contact. They already have a cleaning provide	0.0000	1	NULL	NULL	NULL	175	4	1	2	13	2026-04-10 14:55:15	2026-05-12 16:48:57	NULL
+188	Boston City Dental Center	Spoke with contact. Not interested at this time.	0.0000	1	NULL	NULL	NULL	176	4	1	2	13	2026-04-10 14:58:07	2026-05-12 16:48:57	NULL
+189	Integrity Family Dentistry	Spoke with contact. They already have a cleaning provider.	0.0000	1	NULL	NULL	NULL	177	4	1	2	13	2026-04-10 15:01:13	2026-05-12 16:48:57	NULL
+190	Republic Fitness	Spoke with contact. They already have cleaning services.	0.0000	1	NULL	NULL	NULL	178	4	1	2	13	2026-04-10 15:03:04	2026-05-12 16:48:57	NULL
+191	Physical Fitness Program	Called the business but did not reach the right contact person. Call ended before further conversation.	0.0000	1	NULL	NULL	NULL	179	4	1	2	13	2026-04-10 16:03:37	2026-05-12 17:50:31	NULL
+192	Best Fitness – Springfield	Reached someone, but not the correct contact. Call ended before continuing the conversation.	0.0000	1	NULL	NULL	NULL	180	4	1	2	13	2026-04-10 16:09:04	2026-05-12 17:50:42	NULL
+193	Bostonia Public House	Spoke with receptionist at Bostonia Public House. She asked to call back during weekday lunchtime to try reaching the manager.	0.0000	1	NULL	NULL	NULL	181	4	1	2	13	2026-04-11 11:47:05	2026-05-12 17:50:42	NULL
+194	Buttermilk & Bourbon - Back Bay	Contacted Buttermilk & Bourbon – Back Bay. They stated they are not in need of cleaning services and are satisfied with their current provider.	0.0000	1	NULL	NULL	NULL	182	4	1	2	13	2026-04-11 14:17:46	2026-05-12 17:50:42	NULL
+195	Bedrock Recovery Center	Called the business but was not able to reach the director. Left name and contact information for a callback.	0.0000	1	NULL	NULL	NULL	183	4	1	2	11	2026-04-13 11:39:52	2026-04-16 15:23:13	NULL
+196	Joanna Cunningham	Client requested a quote for post-construction cleaning in the basement. Initial cleaning was done but not professionally, and dust is still present. Quote has been provided and client is interested. Next step is to confirm construction completion before scheduling service. Potential opportunity to upsell deep cleaning for the rest of the house.	0.0000	1	NULL	NULL	NULL	184	4	3	6	31	2026-04-13 12:20:34	2026-05-12 17:57:32	NULL
+197	Little Folks Community	Called the business. Spoke with contact — they stated they are satisfied with their current cleaning company and ended the call quickly. No opportunity to offer a quote.	0.0000	1	NULL	NULL	NULL	185	4	1	2	7	2026-04-13 12:41:11	2026-04-13 12:41:11	NULL
+198	AkbarJan ZAHIDUL	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	186	5	3	2	7	2026-04-13 18:52:53	2026-04-13 18:52:53	NULL
+199	Madisonn magge	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	187	5	3	2	7	2026-04-14 08:32:20	2026-04-14 08:32:20	NULL
+200	Bright Horizons at Seaport	Inbound response via email. Contact informed they currently have a contract with another cleaning vendor and are not looking to switch at this time. Opportunity to stay in touch for future reconsideration.	0.0000	1	NULL	NULL	NULL	188	1	1	2	43	2026-04-14 09:06:21	2026-04-14 09:06:36	NULL
+201	Dimov Associates	Contacted accounting firm to introduce commercial cleaning services. Initial response indicated a misunderstanding regarding services, which was clarified. Follow-up sent offering walkthrough and customized proposal. Awaiting response.	0.0000	1	NULL	NULL	NULL	189	1	1	7	37	2026-04-14 09:23:23	2026-04-18 10:34:04	NULL
+202	Tobias Geraghty – Full House Cleaning	Client requested deep cleaning services for a newly purchased home, including carpet cleaning due to pets. Full house cleaning discussed (basement, in-law apartment, 3 bedrooms, living room, and kitchen). Quote provided and client confirmed booking.	0.0000	1	NULL	NULL	NULL	190	4	3	6	31	2026-04-14 14:14:23	2026-05-12 17:57:25	NULL
+203	The Park School	Reached out to The Park School via email offering commercial cleaning services and attempted phone contact with the Facilities Director (voicemail left).\n\nReceived a response from the Communications Team indicating they are not the correct point of contact and that the organization already operates with an in-house cleaning team.\n\nThey requested removal from the contact list. Lead has been closed as not interested.	0.0000	1	NULL	NULL	NULL	191	1	1	7	37	2026-04-15 08:41:27	2026-04-15 08:51:59	NULL
+204	Carol – Deep Cleaning	Client reached out requesting a quote for residential deep cleaning. Full address and email collected. Quote discussed over the phone and follow-up sent via text to confirm details and schedule. Client showed interest and prefers Saturday availability.	0.0000	1	NULL	NULL	NULL	192	4	3	2	11	2026-04-15 15:45:29	2026-04-16 15:18:14	NULL
+205	+12175825722 – Weekly Cleaning (Springfield)	Inbound lead via Google Local Services Ads requesting a quote for weekly cleaning. Client prefers message-only communication. Initial response sent and follow-up message requesting property details. Awaiting response to proceed with quote.	0.0000	1	NULL	NULL	NULL	193	2	3	2	43	2026-04-15 15:53:14	2026-04-16 15:15:36	NULL
+206	Jaime  Kass - Deep Cleaning Request – Fixed Price Needed (Sensitive Case)	Customer is requesting a deep cleaning service for her mother’s house as a birthday (04/26) or Mother’s Day gift.\n\nThe property is a 3-bedroom, 2.5-bathroom home with an office (no basement included), located in Brimfield, MA.\n\nCustomer initially received an hourly estimate but expressed concern due to needing a fixed, guaranteed price with no surprises, as both she and her mother are currently undergoing cancer treatment and dealing with frequent medical-related travel.\n\nCustomer is highly interested but requires a flat rate quote in order to proceed. Prefers communication via text message.	0.0000	1	NULL	NULL	NULL	194	2	3	2	11	2026-04-15 17:34:20	2026-04-15 17:40:27	NULL
+207	Disha - Biweekly Cleaning Request – New Recurring Client	Customer requested a biweekly cleaning service through Google Local Services Ads.\n\nInitial contact was made, and service details were discussed. This is a potential recurring client, which makes it a valuable long-term opportunity.\n\nAwaiting confirmation of details and scheduling availability to proceed with booking.	0.0000	1	NULL	NULL	NULL	195	4	3	2	22	2026-04-15 17:55:59	2026-04-18 12:00:05	NULL
+208	Alliance Health at Baldwinville	asilo - manager disse para entrar em contato amanhã pois estava busy	0.0000	1	NULL	NULL	11	196	4	1	2	11	2026-04-15 19:17:05	2026-04-15 19:21:15	NULL
+209	Alliance Health at Braintree	essa é uma rede, fiz contato com duas localizações diferentes como é o mesmo manager entrarei em contato amanha again	0.0000	1	NULL	NULL	11	197	4	1	2	11	2026-04-15 19:20:40	2026-04-15 19:21:26	NULL
+210	Blueberry Hill Rehabilitation & Healthcare Center	é rehab e health care, estão abertos a proposta e passaram o email.	0.0000	1	NULL	NULL	11	198	4	1	2	11	2026-04-15 19:26:42	2026-04-15 19:27:02	NULL
+211	Somerset Lead – Biweekly Cleaning	Inbound call from potential client requesting biweekly residential cleaning. Client has a 3-bedroom, 1,100 sq ft home and has not previously used professional cleaning services. Explained requirement for initial deep cleaning before recurring service. Quote sent via text. Client is considering options.	0.0000	1	NULL	NULL	NULL	199	4	3	2	11	2026-04-16 16:12:56	2026-04-16 16:15:00	NULL
+212	Saint Mary of the Assumption Parish	Spoke with contact. They confirmed they are all set with their current cleaning services.	0.0000	1	NULL	NULL	NULL	200	4	1	2	43	2026-04-16 16:21:21	2026-04-16 16:23:07	NULL
+213	Trinity Church	Spoke with manager. They currently have a cleaning provider and are satisfied with the service.	0.0000	1	NULL	NULL	NULL	201	4	3	2	43	2026-04-16 16:54:50	2026-04-16 16:55:17	NULL
+214	Andy Nardone	Client requested a quote for a one-time move-out cleaning for a 1 bed / 1 bath apartment located at 39-43 Main Street, Plainfield, CT 06374. Property is part of a multi-unit building.\nEstimate provided at $50/hour per cleaner, with an expected duration of 4–5 hours. Quote currently applies to the apartment only; client can request full property cleaning if needed.\nClient prefers communication via text and will follow up later or by Monday to confirm.	0.0000	1	NULL	NULL	NULL	202	4	3	2	11	2026-04-18 11:07:53	2026-04-20 17:51:41	NULL
+215	Lisa Malatesa	Move-out cleaning request for country cottage in Rochester. Client moving out and request a deep clean	0.0000	1	NULL	NULL	NULL	203	4	3	2	22	2026-04-18 11:33:59	2026-05-11 10:19:23	NULL
+216	Vincent Brown	deep clean room	0.0000	1	NULL	NULL	11	204	2	3	2	11	2026-04-18 17:07:02	2026-04-18 17:07:22	NULL
+217	4135393608 - New Lead		0.0000	1	NULL	NULL	NULL	205	4	3	2	11	2026-04-20 18:10:17	2026-04-22 11:31:02	NULL
+218	5082069774 New Lead		0.0000	1	NULL	NULL	NULL	206	4	3	2	7	2026-04-20 18:16:39	2026-04-20 18:16:39	NULL
+219	Lindsay	Aqui vai uma nota clara e profissional para o CRM:\n\n**CRM Note – Lindsey (Warwick, MA)**\n\n* Lead is sourcing cleaning services for her father (Andy).\n* Interested in recurring service (initially biweekly, also considering monthly).\n* Quote provided:\n\n  * Initial Cleaning: $300\n  * Weekly: $130\n  * Biweekly: $145\n  * Monthly: $195\n* Add-ons discussed: fridge cleaning ($60), trash handling included (including curb service on cleaning days).\n* Client values oversight and communication — interested in updates, approvals, and possible photo reports.\n* Payment method: online invoicing confirmed.\n* Status: **Warm lead** – currently reviewing options with father.	0.0000	1	NULL	NULL	NULL	207	4	3	6	31	2026-04-20 18:27:32	2026-05-12 17:57:35	NULL
+220	Alisson Moss - Coffee Shop	cliente com interesse em deep - post construction e dpois 2x na semana limpeza. iniciaremos na proxima semana, antes da inspeção a post construction e dpois agendar as proximas visitas	0.0000	1	NULL	NULL	11	208	2	1	2	11	2026-04-20 18:33:05	2026-04-20 18:36:15	NULL
+221	New Lead - 413 824-4918		0.0000	1	NULL	NULL	NULL	209	4	3	7	37	2026-04-20 18:35:43	2026-04-21 12:37:07	NULL
+222	Allan - Biweekly house cleaning (general cleanin	Service Interest: Biweekly house cleaning (general cleaning)\nProperty Details:\n\n2.5 bathrooms\nBasement not included\n(Bedrooms not clearly confirmed)\n\nPreferred Schedule: Fridays or Saturdays\nBest Contact Time: Before noon (works second shift)	0.0000	1	NULL	NULL	NULL	210	4	3	2	11	2026-04-20 18:42:24	2026-04-20 18:43:45	NULL
+223	New Lead - 4052967872	Like each room and my house cleaned and organized floors, wiped down walls, windows, putting things away, laundry, etc.	0.0000	1	NULL	NULL	NULL	211	2	3	2	7	2026-04-20 18:46:31	2026-04-20 18:46:31	NULL
+224	New Lead - 7815028836	Returned the call — no answer. Sent a text message to follow up.	0.0000	1	NULL	NULL	NULL	212	4	3	2	7	2026-04-20 22:32:33	2026-04-20 22:32:33	NULL
+225	New Lead 505387-4793	Returned the call — no answer. Sent a text message to follow up.	0.0000	1	NULL	NULL	NULL	213	2	3	2	7	2026-04-20 22:36:23	2026-04-20 22:36:23	NULL
+226	New Lead - 206 736 9885	Returned the call — no answer. Sent a text message to follow up.	0.0000	1	NULL	NULL	NULL	214	2	3	2	7	2026-04-20 22:39:21	2026-04-20 22:39:21	NULL
+227	New Lead - 978 4965051	Returned the contact— no answer. Sent a text message to follow up.	0.0000	1	NULL	NULL	NULL	215	2	3	2	7	2026-04-20 22:42:44	2026-04-21 12:56:00	NULL
+228	New Lead- 508 3956649	Quote - sent	0.0000	1	NULL	NULL	NULL	216	2	3	2	22	2026-04-21 18:34:47	2026-04-23 10:12:18	NULL
+229	New Lead - 802 6896580	Quote sent - Will look over the information and get back in a day or two	0.0000	1	NULL	NULL	NULL	217	4	3	2	11	2026-04-21 22:00:36	2026-04-21 22:00:51	NULL
+230	New Lead 774 254-0221	Contected via text - follow up done	0.0000	1	NULL	NULL	NULL	218	4	3	2	7	2026-04-22 09:34:02	2026-04-22 09:34:02	NULL
+231	Dianne	Quote Sent – Customer Will Handle Internally / Open for Future	0.0000	1	NULL	NULL	NULL	219	4	3	7	37	2026-04-22 11:25:23	2026-04-22 11:25:40	NULL
+232	Adam Sypniak - deep cleaning	Deep - cleaning	0.0000	1	NULL	NULL	NULL	220	4	3	6	31	2026-04-22 14:08:55	2026-05-12 17:57:29	NULL
+233	Missy	3 floors\nHallways carpeted\n6 stairways (?10 steps each)\n\nMonthly vacuuming (common areas)\nFrequency: 1x/month\nDuration: ~3 hours \nWalkthrough	0.0000	1	NULL	NULL	NULL	221	4	3	2	7	2026-04-22 14:43:03	2026-04-22 14:43:03	NULL
+234	Jeniffer	clean living room carpets - 18.5 ft by 11.5 ft / two bedrooms - both: 11.5 by 11.5 ft \n(DE PREFERENCIA SUNDAY MAY 17Th)	0.0000	1	NULL	NULL	11	222	2	1	2	11	2026-04-24 16:12:02	2026-04-24 16:12:51	NULL
+235	Theresa Medoff	(deep clean) 1 bedroom, small bathroom with bathtube	0.0000	1	NULL	NULL	11	223	2	1	2	11	2026-04-24 16:18:02	2026-04-24 16:18:57	NULL
+236	Andrew Swenson	(MOVING CLEAN) 2 floors upstairs, 3 bedrooms and a full bath. On the main floor - a living and dining room, kitchen and full bath. Need all the walls cleaned, windows cleaned. Upstairs need the rugs vaccumed and down stairs the floors swept and mopped	0.0000	1	NULL	NULL	11	224	2	1	2	8	2026-04-24 16:24:06	2026-04-24 16:24:24	NULL
+237	Jim - Retail Stores	to wash and buffing tile floors for his retail stores -	0.0000	1	NULL	NULL	11	225	4	1	2	22	2026-04-24 16:41:49	2026-04-24 16:42:42	NULL
+238	Ellen Mulroy	Full Carpet Cleaning: wall to wall carpet cleaning - master bedroom, stairs, main room, second living room - all cleaned (PERGUNTA SE ESTAMOS	0.0000	1	NULL	NULL	11	226	2	1	2	11	2026-04-24 17:42:57	2026-04-24 17:44:11	NULL
+239	Tony - Clean carpet	Carpets and couches cleaned - 6x9 area hug, 2x9 hallway rug, one couch and one loveseat (tem um gold retriever)	0.0000	1	NULL	NULL	11	227	2	1	2	11	2026-04-27 16:18:41	2026-04-27 16:19:29	NULL
+240	Linda Early - Deep	DEEP CLEAN: clean basement - cowebs and stove wood - stove dust and that sort of thing	0.0000	1	NULL	NULL	11	228	4	1	2	22	2026-04-28 14:40:56	2026-04-28 14:41:34	NULL
+241	Donna Berthiaume - Deep	Deep clean: three bedroom, 21/2 bathroom, kitchen, dinning room, living and family room (intenção de limpar como surpresa para os novos donos)	0.0000	1	NULL	NULL	11	229	4	1	2	11	2026-05-01 15:04:04	2026-05-01 15:04:27	NULL
+242	Dick Callaghan - Deep	DEEP CLEAN - large house (3867 Square Feet single family home is a 4 beds, 3.5 baths)	0.0000	1	NULL	NULL	11	230	4	1	6	31	2026-05-01 15:15:15	2026-05-12 17:57:43	NULL
+243	Tony Chiarvatolli	Carpets and couches cleaned - 6x9 area hug, 2x9 hallway rug, one couch and one loveseat (agregou que tem um gold retriever)	0.0000	1	NULL	NULL	11	231	2	1	2	7	2026-05-01 15:24:35	2026-05-01 15:24:35	NULL
+244	Cliente teste		0.0000	1	NULL	NULL	NULL	232	4	3	6	31	2026-05-11 10:26:05	2026-05-11 10:27:21	NULL
+245	Jacquie Benson	Three bedrooms and in-home office, kitchen, dining room, sun room and living room\nThe kitchen floor is tile two of the bedrooms are carpet and the rest is hardwood\nI think the house is around 2100 sq ft	0.0000	1	NULL	NULL	14	233	2	3	2	7	2026-05-11 15:55:11	2026-05-11 15:55:11	NULL
+246	Ellijah Ellis	Requests a quote and a walkthrough.	0.0000	1	NULL	NULL	11	234	4	3	2	22	2026-05-11 16:02:43	2026-05-11 16:06:19	NULL
+247	Peter Jansson		0.0000	1	NULL	NULL	13	235	4	2	2	11	2026-05-11 16:26:01	2026-05-11 16:27:20	NULL
+248	Colby	for a new house with 4 bedrooms and 2 bathrooms. Client wants to remove strong cigarette smoke smell left by the previous owner before moving in. No basement. \nNeeds service completed before June 1, as move-in date is May 28.	0.0000	1	NULL	NULL	11	236	4	3	2	11	2026-05-13 17:44:59	2026-05-14 19:32:11	NULL
+249	Lucy Parker	Basement cleaning service for an unfinished basement (approximately 800–900 sq ft) with concrete floor, cinder block walls, and mice droppings. Prefers Wednesdays for scheduling.\n\n(Precisamos de um walkthrough nesse caso, ou fotos para avançar com o quote? Ela ta aberta.)	0.0000	1	NULL	NULL	11	237	4	3	2	22	2026-05-13 17:51:31	2026-05-14 18:52:57	NULL
+250	Dep Clean	Full house cleaning (move-in cleaning / deep Clean) for a 4 bedroom, 3 bathroom house with approximately 2,300 sq ft, including finished basement office. No carpet cleaning needed. House will be empty during cleaning. Pets in home. Requested service during Memorial Day week, between May 25th and May 29th.	0.0000	1	NULL	NULL	11	238	4	3	2	7	2026-05-15 13:43:55	2026-05-15 13:43:55	2026-05-25
+251	Jennifer O’Brien	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	239	5	3	2	7	2026-05-18 07:48:22	2026-05-18 07:48:22	NULL
+252	Michael	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	240	5	3	2	7	2026-05-19 09:20:52	2026-05-19 09:20:52	NULL
+253	Kate	Sectional couch steam cleaned.	300.0000	1	NULL	NULL	14	241	4	1	2	12	2026-05-26 10:07:16	2026-05-26 10:07:37	NULL
+254	Stephanie Fenner	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	242	5	3	2	7	2026-05-28 12:45:28	2026-05-28 12:45:28	NULL
+255	Luna Parker	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	243	5	3	2	7	2026-06-04 12:32:25	2026-06-04 12:32:25	NULL
+256	Michaela Keough	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	244	5	3	2	7	2026-06-18 16:17:35	2026-06-18 16:17:35	NULL
+257	molly pulchtopek	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	245	5	3	2	7	2026-06-20 08:38:37	2026-06-20 08:38:37	NULL
+258	Amanda Wallace	Lead via formulário integrado	0.0000	1	NULL	NULL	NULL	246	5	3	2	7	2026-06-21 17:52:05	2026-06-21 17:52:05	NULL

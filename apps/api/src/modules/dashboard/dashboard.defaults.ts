@@ -1,0 +1,16 @@
+export const defaultDashboardWidgets = [
+  { title: "Total leads", type: "kpi", datasetKey: "sales_overview", metricKey: "total_leads", config: {}, size: { cols: 3, rows: 1 } },
+  { title: "Won leads", type: "kpi", datasetKey: "sales_overview", metricKey: "won_leads", config: {}, size: { cols: 3, rows: 1 } },
+  { title: "Lost leads", type: "kpi", datasetKey: "sales_overview", metricKey: "lost_leads", config: {}, size: { cols: 3, rows: 1 } },
+  { title: "Conversion rate", type: "kpi", datasetKey: "sales_overview", metricKey: "conversion_rate", config: {}, size: { cols: 3, rows: 1 } },
+  { title: "Won revenue", type: "kpi", datasetKey: "sales_overview", metricKey: "won_revenue", config: {}, size: { cols: 3, rows: 1 } },
+  { title: "Open pipeline value", type: "kpi", datasetKey: "sales_overview", metricKey: "open_pipeline_value", config: {}, size: { cols: 3, rows: 1 } },
+  { title: "Average ticket", type: "kpi", datasetKey: "sales_overview", metricKey: "average_ticket", config: {}, size: { cols: 3, rows: 1 } },
+  { title: "Overdue activities", type: "kpi", datasetKey: "activities_summary", metricKey: "overdue_activities", config: { drilldown: { page: "activities", filters: { overdue: "true" } } }, size: { cols: 3, rows: 1 } },
+  { title: "Leads created over time", type: "line_chart", datasetKey: "pipeline_performance", metricKey: "leads_created_over_time", config: { dimensions: ["created_date"] }, size: { cols: 6, rows: 2 } },
+  { title: "Leads by stage", type: "bar_chart", datasetKey: "pipeline_performance", metricKey: "leads_by_stage", config: { dimensions: ["stage"], drilldown: { page: "pipeline" } }, size: { cols: 6, rows: 2 } },
+  { title: "Leads by source", type: "donut_chart", datasetKey: "lead_sources", metricKey: "leads_by_source", config: { dimensions: ["source"] }, size: { cols: 4, rows: 2 } },
+  { title: "Activities by status", type: "donut_chart", datasetKey: "activities_summary", metricKey: "activities_by_status", config: { dimensions: ["status"] }, size: { cols: 4, rows: 2 } },
+  { title: "Contacts created", type: "kpi", datasetKey: "contacts_summary", metricKey: "contacts_created", config: { drilldown: { page: "contacts" } }, size: { cols: 2, rows: 1 } },
+  { title: "Organizations created", type: "kpi", datasetKey: "contacts_summary", metricKey: "organizations_created", config: { drilldown: { page: "contacts", filters: { tab: "organizations" } } }, size: { cols: 2, rows: 1 } },
+] as const;

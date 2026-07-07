@@ -1,0 +1,27 @@
+id	code	name	probability	sort_order	lead_pipeline_id
+7	new-lead	New Lead	100	1	2
+8	qualified-needs-estimate	Qualified – Needs Estimate	100	3	2
+9	quote-sent	Quote Sent	100	4	2
+10	job-completed-needs-review-upsell	Job Completed (Needs Review / Upsell)	0	8	2
+11	follow-up-needed	Follow up Needed	100	5	2
+12	schedule-first-clean	Schedule First Clean	100	7	2
+13	lost-lead	Lost Lead	100	10	2
+22	second-follow-up-if-needed	Second Follow up (if needed)	100	6	2
+30	follow-up-pending-2472h	Follow-up Pending (24–72h)	100	2	6
+31	first-cleaning-completed	First Cleaning Completed	100	1	6
+32	interested-in-recurring	Interested in Recurring	100	3	6
+33	recurring-booked	Recurring Booked	0	4	6
+34	active-recurring-client	Active Recurring Client	100	5	6
+35	monthly-feedback	Monthly Feedback	100	6	6
+36	at-risk-skipped-no-response	At Risk (Skipped / No Response)	100	7	6
+37	to-re-engage	To Re-engage	100	1	7
+38	contacted	Contacted	100	2	7
+39	interested	Interested	100	3	7
+40	booked	Booked	0	4	7
+41	not-interested-do-not-contact	Not Interested / Do Not Contact	100	5	7
+42	won	Won	100	9	2
+43	first-contact	First Contact	100	2	2
+45	to-do	To-do	100	1	8
+46	done	Done	100	3	8
+47	archived	Archived	0	4	8
+48	doing	Doing	100	2	8

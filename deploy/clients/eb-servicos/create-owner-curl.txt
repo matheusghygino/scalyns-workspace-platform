@@ -1,0 +1,5 @@
+curl -X POST https://crm.eb-servicos.com/api/auth/register-owner \
+  -H 'content-type: application/json' \
+  -d '{"email":"contato@eb-servicos.com","name":"Evellyn","password":"CHANGE_ME_STRONG_PASSWORD","workspaceName":"Eb Servicos"}'
+
+After first login, invite matheus.hygino@scalyns.com as Admin from Settings > Users.

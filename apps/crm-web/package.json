@@ -1,0 +1,24 @@
+{
+  "name": "@scalyns/crm-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3001",
+    "build": "vite build",
+    "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rimraf dist .turbo"
+  },
+  "dependencies": {
+    "@scalyns/design-tokens": "workspace:*",
+    "@scalyns/sdk": "workspace:*",
+    "@scalyns/ui": "workspace:*",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "recharts": "^3.8.1"
+  },
+  "devDependencies": {
+    "@scalyns/config-tailwind": "workspace:*"
+  }
+}

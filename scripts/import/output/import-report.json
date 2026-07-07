@@ -1,0 +1,28 @@
+{
+  "timestamp": "2026-07-02T02:17:38.523Z",
+  "activeDays": 45,
+  "activeClients": {
+    "file": "./active-follow-up-clients.txt",
+    "rows": 137,
+    "uniqueNames": 124,
+    "matched": 124,
+    "unmatched": []
+  },
+  "sources": {
+    "krayin": 191,
+    "jobber": 1702
+  },
+  "totalRaw": 1893,
+  "uniqueAfterDedup": 1638,
+  "duplicatesRemoved": 255,
+  "classified": {
+    "followUp": 124,
+    "reEngagement": 1514
+  },
+  "output": {
+    "followUpCsv": "follow-up-import.csv",
+    "reEngagementCsv": "re-engagement-import.csv",
+    "duplicateReportCsv": "duplicate-report.csv",
+    "activeClientMatchReportCsv": "active-client-match-report.csv"
+  }
+}

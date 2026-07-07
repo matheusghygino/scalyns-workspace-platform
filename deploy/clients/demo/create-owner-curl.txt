@@ -1,0 +1,7 @@
+curl -X POST https://demo.scalyns.cloud/api/auth/register-owner \
+  -H 'content-type: application/json' \
+  -d '{"email":"matheus.hygino@scalyns.com","name":"Matheus Hygino","password":"j7u7e4r2d2","workspaceName":"CRM Scalyns"}'
+
+curl -X POST https://demo.scalyns.cloud/api/auth/register-owner \
+  -H 'content-type: application/json' \
+  -d '{"email":"contateste@email.com","name":"Conta Teste","password":"senhaTeste123","workspaceName":"CRM Scalyns"}'

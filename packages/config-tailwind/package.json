@@ -1,0 +1,17 @@
+{
+  "name": "@scalyns/config-tailwind",
+  "version": "0.0.0",
+  "private": true,
+  "exports": {
+    ".": {
+      "types": "./preset.d.ts",
+      "default": "./preset.cjs"
+    }
+  },
+  "scripts": {
+    "build": "node -e \"process.exit(0)\"",
+    "lint": "eslint .",
+    "typecheck": "node -e \"process.exit(0)\"",
+    "clean": "rimraf dist .turbo"
+  }
+}

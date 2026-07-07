@@ -1,0 +1,23 @@
+{
+  "extends": "./packages/config-typescript/base.json",
+  "files": [],
+  "references": [
+    { "path": "./apps/platform-web" },
+    { "path": "./apps/crm-web" },
+    { "path": "./apps/api" },
+    { "path": "./apps/worker" },
+    { "path": "./packages/ui" },
+    { "path": "./packages/design-tokens" },
+    { "path": "./packages/api-contracts" },
+    { "path": "./packages/core-domain" },
+    { "path": "./packages/crm-domain" },
+    { "path": "./packages/auth" },
+    { "path": "./packages/permissions" },
+    { "path": "./packages/db" },
+    { "path": "./packages/sdk" },
+    { "path": "./packages/events" },
+    { "path": "./packages/email" },
+    { "path": "./packages/workflows" },
+    { "path": "./packages/analytics" }
+  ]
+}

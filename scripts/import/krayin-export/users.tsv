@@ -1,0 +1,8 @@
+id	name	email	password	status	view_permission	role_id	remember_token	created_at	updated_at	image
+1	Admin	matheus.hygino@scalyns.com	$2y$10$RsFlFucA/0Bs11CGGNac4udWxsWX7GqKS8s68JssGsEsTLQYpaGbO	1	global	1	NULL	2025-11-13 05:51:51	2025-11-29 07:39:34	NULL
+4	Renata	renata@jsmcleaningsolutions.com	$2y$10$nhFrLJ2m4hEHt0MXOsfweu8WaD9cBYGnsaPPz4JYOhftf/eLedn9i	1	global	3	NULL	2025-11-23 05:02:27	2026-01-29 01:43:09	NULL
+5	Sara	sara@jsmcleaningsolutions.com	$2y$10$wamk1IPTy0cBtKjJtyw4nuTC.LU.p6YsFViZY3oY3QmHVEK97Baxy	1	global	3	NULL	2025-11-23 05:02:50	2026-01-27 01:06:06	NULL
+7	Matheus	matheus@jsmcleaningsolutions.com	$2y$10$rNfFK6hatRm6.pnoJFd/UeQN/z4nKYiN.c3kiiG7a7jsWdcR/ZWlS	1	global	3	NULL	2025-11-29 07:37:15	2025-12-05 09:32:36	NULL
+11	Rosemary	rosemary@jsmcleaningsolutions.com	$2y$10$zIDEX/rf2tgxVRebzmkjEOJENQ0MGwojj8GO40AfgWjBuPXf0A1qi	1	global	3	NULL	2026-03-11 04:15:53	2026-03-11 04:22:42	admins/11/5kIKTT7RRAvdA553dd2AUyWvg1ymuhmSiIAqg15r.jpg
+13	Agnes	agnes@jsmcleaningsolutions.com	$2y$10$2p1YPF4iqePFqinTrgEIn.OIsQISFZCOzKejD.lsBXOK1BH3aOpv6	1	global	3	NULL	2026-05-11 10:05:16	2026-05-11 10:05:16	NULL
+14	Anna Beatriz	annabeatriz@jsmcleaningsolutions.com	$2y$10$qb0mTz1Sr5Yju4foZRaRueJlre67vn79R0RRq9nT3OojBSODHzuyu	1	global	3	NULL	2026-05-11 10:05:46	2026-05-11 10:05:46	NULL

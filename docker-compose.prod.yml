@@ -1,0 +1,122 @@
+services:
+  scalyns_postgres:
+    image: postgres:16-alpine
+    container_name: scalyns_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-scalyns}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-scalyns_workspace_platform}
+    volumes:
+      - scalyns_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scalyns} -d ${POSTGRES_DB:-scalyns_workspace_platform}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - scalyns_internal
+
+  scalyns_api:
+    image: ${SCALYNS_API_IMAGE:-scalyns-api:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile.api.prod
+    container_name: scalyns_api
+    restart: unless-stopped
+    depends_on:
+      scalyns_postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-scalyns}:${POSTGRES_PASSWORD}@scalyns_postgres:5432/${POSTGRES_DB:-scalyns_workspace_platform}
+      SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-7}
+      COOKIE_SECURE: "true"
+      CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required}
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?SECRETS_ENCRYPTION_KEY is required}
+      TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-https://crm.jsmcleaningsolutions.com}
+      MAX_JSON_BODY_BYTES: ${MAX_JSON_BODY_BYTES:-1000000}
+      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-20}
+      AUTH_RATE_LIMIT_WINDOW_MS: ${AUTH_RATE_LIMIT_WINDOW_MS:-900000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
+      GOOGLE_ADS_DEVELOPER_TOKEN: ${GOOGLE_ADS_DEVELOPER_TOKEN:-}
+      META_APP_ID: ${META_APP_ID:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      META_REDIRECT_URI: ${META_REDIRECT_URI:-}
+    command: sh -c "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-api-jsm.rule=Host(`crm.jsmcleaningsolutions.com`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.scalyns-api-jsm.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-api-jsm.tls=true"
+      - "traefik.http.routers.scalyns-api-jsm.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-api-jsm.priority=100"
+      - "traefik.http.routers.scalyns-api-jsm.middlewares=scalyns-api-strip-jsm"
+      - "traefik.http.middlewares.scalyns-api-strip-jsm.stripprefix.prefixes=/api"
+      - "traefik.http.services.scalyns-api-jsm.loadbalancer.server.port=4000"
+    networks:
+      - edge
+      - scalyns_internal
+
+  scalyns_erp_web:
+    image: ${SCALYNS_ERP_WEB_IMAGE:-scalyns-erp-web:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile.erp-web.prod
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_PLATFORM_URL: ${VITE_PLATFORM_URL:-}
+    container_name: scalyns_erp_web
+    restart: unless-stopped
+    profiles:
+      - with-erp
+    depends_on:
+      - scalyns_api
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-erp-jsm.rule=Host(`${ERP_HOST:-erp.localhost}`)"
+      - "traefik.http.routers.scalyns-erp-jsm.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-erp-jsm.tls=true"
+      - "traefik.http.routers.scalyns-erp-jsm.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-erp-jsm.priority=10"
+      - "traefik.http.services.scalyns-erp-jsm.loadbalancer.server.port=80"
+    networks:
+      - edge
+
+  scalyns_crm_web:
+    image: ${SCALYNS_CRM_WEB_IMAGE:-scalyns-crm-web:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile.crm-web.prod
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_PLATFORM_URL: ${VITE_PLATFORM_URL:-}
+    container_name: scalyns_crm_web
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-crm-jsm.rule=Host(`crm.jsmcleaningsolutions.com`)"
+      - "traefik.http.routers.scalyns-crm-jsm.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-crm-jsm.tls=true"
+      - "traefik.http.routers.scalyns-crm-jsm.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-crm-jsm.priority=10"
+      - "traefik.http.services.scalyns-crm-jsm.loadbalancer.server.port=80"
+    networks:
+      - edge
+
+volumes:
+  scalyns_postgres_data:
+
+networks:
+  edge:
+    external: true
+  scalyns_internal:
+    internal: true

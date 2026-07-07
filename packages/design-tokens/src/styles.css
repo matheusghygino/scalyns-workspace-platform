@@ -1,0 +1,16 @@
+:root {
+  --scalyns-brand: #2563eb;
+  --scalyns-surface-canvas: #f8fafc;
+  --scalyns-surface-panel: #ffffff;
+  --scalyns-surface-border: #e2e8f0;
+  --scalyns-text-primary: #0f172a;
+  --scalyns-text-muted: #64748b;
+}
+
+.dark {
+  --scalyns-surface-canvas: #020617;
+  --scalyns-surface-panel: #0f172a;
+  --scalyns-surface-border: #1e293b;
+  --scalyns-text-primary: #f8fafc;
+  --scalyns-text-muted: #94a3b8;
+}
