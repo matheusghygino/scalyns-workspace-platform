@@ -65,7 +65,7 @@ export async function registerOwner(
       throw new Error("owner_membership_failed");
     }
 
-    await d.insert(workspaceApps).values({ appKey: "crm", workspaceId: workspace.id }).onConflictDoNothing();
+    await d.insert(workspaceApps).values([{ appKey: "crm", workspaceId: workspace.id }, { appKey: "erp", workspaceId: workspace.id }]).onConflictDoNothing();
     await createDefaultPipeline(d, { createdByMembershipId: membership.id, workspaceId: workspace.id });
 
     const session = await createSession(d, user.id, workspace.id, sessionTtlDays);

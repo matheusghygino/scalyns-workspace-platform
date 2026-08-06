@@ -203,7 +203,8 @@ export function SettingsPage(props: {
 
   async function inviteUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const payload = {
       email: value(form, "email"),
       roleId: value(form, "roleId"),
@@ -216,7 +217,7 @@ export function SettingsPage(props: {
       payload,
       "Convite enviado por email",
     );
-    event.currentTarget.reset();
+    formElement.reset();
   }
 
   async function updateMembership(row: MembershipRow, patch: Partial<MembershipRecord>) {
@@ -244,31 +245,34 @@ export function SettingsPage(props: {
 
   async function createTeam(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     await request(
       "/teams",
       "POST",
       { description: value(form, "description") || undefined, name: value(form, "name") },
       "Time criado",
     );
-    event.currentTarget.reset();
+    formElement.reset();
   }
 
   async function addTeamMember(event: FormEvent<HTMLFormElement>, teamId: string) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     await request(
       `/teams/${teamId}/members`,
       "POST",
       { isManager: value(form, "isManager") === "true", membershipId: value(form, "membershipId") },
       "Membro adicionado",
     );
-    event.currentTarget.reset();
+    formElement.reset();
   }
 
   async function createRole(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     await request(
       "/roles",
       "POST",
@@ -280,7 +284,7 @@ export function SettingsPage(props: {
       },
       "Role criada",
     );
-    event.currentTarget.reset();
+    formElement.reset();
   }
 
   async function togglePermission(role: RoleRecord, permissionId: string) {
@@ -297,7 +301,8 @@ export function SettingsPage(props: {
 
   async function createField(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     await request(
       "/fields",
       "POST",
@@ -311,7 +316,7 @@ export function SettingsPage(props: {
       },
       "Campo criado",
     );
-    event.currentTarget.reset();
+    formElement.reset();
   }
 
   async function request(

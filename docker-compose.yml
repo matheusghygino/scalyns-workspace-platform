@@ -42,6 +42,14 @@ services:
       META_APP_ID: ${META_APP_ID:-}
       META_APP_SECRET: ${META_APP_SECRET:-}
       META_REDIRECT_URI: ${META_REDIRECT_URI:-http://localhost:4000/connectors/meta/callback}
+      SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:-}
+      SLACK_CLIENT_SECRET: ${SLACK_CLIENT_SECRET:-}
+      SLACK_REDIRECT_URI: ${SLACK_REDIRECT_URI:-http://localhost:4000/connectors/slack/callback}
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
+      JOBBER_CLIENT_ID: ${JOBBER_CLIENT_ID:-}
+      JOBBER_CLIENT_SECRET: ${JOBBER_CLIENT_SECRET:-}
+      JOBBER_REDIRECT_URI: ${JOBBER_REDIRECT_URI:-http://localhost:4000/connectors/jobber/callback}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:3001}
     command: sh -c "cd apps/api && node --import tsx/esm src/dev.ts"
 
   platform-web:
@@ -57,6 +65,8 @@ services:
     environment:
       VITE_API_URL: http://localhost:4000
       VITE_PLATFORM_URL: http://localhost:3000
+      VITE_CRM_URL: http://localhost:3001
+      VITE_ERP_URL: http://localhost:3002
     command: pnpm --filter @scalyns/platform-web dev
 
   crm-web:

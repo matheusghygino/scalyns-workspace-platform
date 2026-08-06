@@ -2,6 +2,7 @@ import { leads, type db } from "@scalyns/db";
 
 import { createAuditLog } from "../audit/audit.repository.js";
 import { runLeadMovedAutomations } from "../automations/automation.service.js";
+import { notifySlackLeadWon } from "../slack/slack.notifications.js";
 import { forbidden, notFound } from "../../shared/http/errors.js";
 import { getVisibleLeadOwnerIds } from "../../shared/rbac/lead-scope.js";
 import type { LeadListFilters } from "./pipeline.repository.js";
@@ -227,6 +228,12 @@ export async function moveLead(database: typeof db, leadId: string, input: { los
 
   const action = newStatus !== "open" ? (newStatus === "won" ? "lead.won" : newStatus === "lost" ? "lead.lost" : "lead.archived") : "lead.moved";
   await createAuditLog(database, { action, actorMembershipId: actor.membershipId, actorUserId: actor.userId, metadata: { fromStageId: oldStageId, toStageId: input.stageId, lostReason: input.lostReason }, resourceId: leadId, resourceType: "lead", workspaceId: actor.workspaceId });
+
+  if (newStatus === "won") {
+    await notifySlackLeadWon(database, { leadId, title: lead.title, valueAmount: lead.valueAmount, valueCurrency: lead.valueCurrency, workspaceId: actor.workspaceId }).catch((error) =>
+      createAuditLog(database, { action: "slack.lead_won_notification_failed", actorMembershipId: actor.membershipId, actorUserId: actor.userId, metadata: { error: error instanceof Error ? error.message : "slack_notification_failed", leadId }, resourceId: leadId, resourceType: "lead", workspaceId: actor.workspaceId }),
+    );
+  }
 
   if (newStatus === "open") {
     const automatedLead = await runLeadMovedAutomations(database, { fromStageId: oldStageId, leadId, pipelineId: newStage.pipelineId, toStageId: input.stageId }, actor);

@@ -280,7 +280,8 @@ export function EmailPage(props: { workspaceId: string }) {
 
   async function createAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const type = value(form, "type") as AccountType;
     const providerPreset = value(form, "providerPreset");
     const preset = providerPresets[providerPreset] ?? providerPresets.custom!;
@@ -304,7 +305,7 @@ export function EmailPage(props: { workspaceId: string }) {
       type,
     });
     await request("/email/accounts", "POST", payload, "Conta criada");
-    event.currentTarget.reset();
+    formElement.reset();
   }
 
   async function accountAction(accountId: string, action: "test" | "sync") {
@@ -349,7 +350,8 @@ export function EmailPage(props: { workspaceId: string }) {
 
   async function sendEmail(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const payload = removeEmpty({
       accountId: value(form, "accountId"),
       htmlBody: value(form, "htmlBody"),
@@ -358,12 +360,13 @@ export function EmailPage(props: { workspaceId: string }) {
       to: splitEmails(value(form, "to")),
     });
     await request("/email/messages/send", "POST", payload, "Email enviado");
-    event.currentTarget.reset();
+    formElement.reset();
   }
 
   async function createTemplate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     await request(
       "/email/templates",
       "POST",
@@ -380,12 +383,13 @@ export function EmailPage(props: { workspaceId: string }) {
       }),
       "Template criado",
     );
-    event.currentTarget.reset();
+    formElement.reset();
   }
 
   async function createCampaign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const payload = removeEmpty({
       emailAccountId: value(form, "emailAccountId"),
       name: value(form, "name"),
@@ -404,7 +408,7 @@ export function EmailPage(props: { workspaceId: string }) {
       templateId: value(form, "templateId"),
     });
     await request("/email/campaigns", "POST", payload, "Campanha criada");
-    event.currentTarget.reset();
+    formElement.reset();
   }
 
   async function loadThread(threadId: string) {

@@ -12,6 +12,7 @@ import { AutomationsPage } from "./pages/automations-page";
 import { ConnectorsPage } from "./pages/connectors-page";
 import { DashboardPage } from "./pages/dashboard-page";
 import { EmailPage } from "./pages/email-page";
+import { JobberReconciliationPage } from "./pages/jobber-reconciliation-page";
 import { PeoplePage } from "./pages/people-page";
 import { PipelinePage } from "./pages/pipeline-page";
 import { SettingsPage } from "./pages/settings-page";
@@ -23,6 +24,7 @@ type CrmPage =
   | "pipeline"
   | "activities"
   | "email"
+  | "jobber"
   | "automations"
   | "settings"
   | "connectors";
@@ -140,6 +142,7 @@ const crmPages: CrmPage[] = [
   "pipeline",
   "activities",
   "email",
+  "jobber",
   "automations",
   "settings",
   "connectors",
@@ -265,7 +268,7 @@ export function App() {
 
   return (
     <div className="flex min-h-screen bg-surface-canvas text-slate-950">
-      <CRMLayout activePage={page} onLogout={handleLogout} onNavigate={setPageAndPersist} workspace={workspace}>
+      <CRMLayout activePage={page} onLogout={handleLogout} onNavigate={setPageAndPersist} workspace={workspace} workspaceId={workspaceId}>
         {workspaceStatus === "loading" ? (
           <CenteredState
             title={t("state.loading_crm")}
@@ -302,6 +305,9 @@ export function App() {
         ) : null}
         {workspaceStatus === "ready" && page === "email" ? (
           <EmailPage workspaceId={workspaceId} />
+        ) : null}
+        {workspaceStatus === "ready" && page === "jobber" ? (
+          <JobberReconciliationPage workspaceId={workspaceId} onOpenConnectors={() => setPageAndPersist("connectors")} />
         ) : null}
         {workspaceStatus === "ready" && page === "automations" ? (
           <AutomationsPage workspaceId={workspaceId} />
@@ -356,8 +362,20 @@ function CRMLayout(props: {
   onLogout: () => void;
   onNavigate: (page: CrmPage) => void;
   workspace: WorkspaceSummary | null;
+  workspaceId: string;
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [jobberConnected, setJobberConnected] = useState(false);
+  useEffect(() => {
+    if (!props.workspaceId) { setJobberConnected(false); return; }
+    fetchJson("/connectors/configs", { workspaceId: props.workspaceId })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const payload = await response.json() as { configs?: Array<{ connectorKey: string; status: string }> };
+        setJobberConnected((payload.configs ?? []).some((config) => config.connectorKey === "jobber" && config.status === "connected"));
+      })
+      .catch(() => setJobberConnected(false));
+  }, [props.workspaceId]);
   const sidebarItems: Array<{ label: string; page: CrmPage }> = [
     { label: t("nav.dashboard"), page: "dashboard" },
     { label: t("nav.contacts"), page: "contacts" },
@@ -365,6 +383,7 @@ function CRMLayout(props: {
     { label: t("nav.pipeline"), page: "pipeline" },
     { label: t("nav.activities"), page: "activities" },
     { label: "Email", page: "email" },
+    ...(jobberConnected ? [{ label: "Jobber Ops", page: "jobber" as CrmPage }] : []),
     { label: t("nav.automations"), page: "automations" },
     { label: t("nav.settings"), page: "settings" },
     { label: t("nav.connectors"), page: "connectors" },
@@ -2160,7 +2179,8 @@ function CustomFieldManager(props: {
   const [editing, setEditing] = useState<FieldDefinition | null>(null);
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const dataType = stringValue(form, "dataType") as FieldDataType;
     const options =
       dataType === "select"
@@ -2179,7 +2199,7 @@ function CustomFieldManager(props: {
     });
     await props.onSave(payload, editing?.id);
     setEditing(null);
-    event.currentTarget.reset();
+    formElement.reset();
   }
   return (
     <div className="space-y-6">

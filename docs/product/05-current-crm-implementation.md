@@ -1,6 +1,6 @@
 # Current CRM Implementation
 
-> Last updated: 2026-06-27
+> Last updated: 2026-07-12
 
 ## Overview
 
@@ -40,7 +40,7 @@ Páginas atuais:
 - Connectors: implementada para gestão de conectores/datasets externos, com framework OAuth e integração inicial Google Analytics/Ads em evolução
 - Email: página e estrutura inicial implementadas
 - People: página e módulo inicial implementados
-- Settings: placeholder
+- Settings: implementada para workspace, usuários, times, roles, visibilidade, pipelines, campos customizados e ponteiros de integrações
 
 ## Contacts
 
@@ -155,8 +155,18 @@ Funcionalidades atuais:
 - builder visual com canvas, pan/zoom, nós e conexões
 - catálogo inicial de triggers, ações, condições e waits
 - inspector com dados reais de pipelines, stages, activity types, memberships e tags
-- execução MVP para `lead.moved -> move_lead`
+- execução MVP para `lead.moved -> move_lead` e `lead.moved -> send_email`
 - registro em `automation_runs` e `automation_event_logs`
+
+Realidade técnica atual:
+
+- Fluxos são salvos em `automation_flows`.
+- O builder visual salva o grafo em `triggerConfig.graph`.
+- A execução síncrona acontece em `runLeadMovedAutomations`, chamada por `moveLead` em `pipeline.service.ts`.
+- O executor percorre os nós conectados a partir do trigger compatível.
+- O trigger `lead.moved` só é disparado hoje quando o lead é movido para uma stage cujo status continua `open`.
+- A UI já lista `call_webhook`, mas o backend ainda não executa essa ação.
+- Triggers `lead.won` e `lead.lost` aparecem no catálogo, mas ainda não possuem dispatcher dedicado no backend.
 
 ## Connectors
 
@@ -166,6 +176,71 @@ Funcionalidades atuais:
 - conexão e sincronização de fontes externas suportadas
 - framework de conectores com OAuth e sync
 - suporte inicial a Google Analytics e Google Ads em evolução
+
+Realidade técnica atual:
+
+- Definições ficam em `apps/api/src/modules/connectors/connector.registry.ts`.
+- Configurações por workspace ficam em `connector_configs`.
+- Tokens OAuth ficam em `oauth_tokens`.
+- OAuth atual cobre providers `google`, `meta` e `slack`.
+- Slack foi adicionado como connector operacional para criar leads inbound e notificar eventos outbound.
+- Slack possui painel de setup conectado com dropdowns de canais, pipelines, stages, owner e botao de teste de notificacao.
+- Sync atual cobre Google Ads, Google Analytics e um placeholder CSV/JSON.
+- Novos conectores com tokens sensíveis devem usar `encryptSecret`/`decryptSecret` de `apps/api/src/shared/crypto/secrets.ts`.
+
+## Settings
+
+Funcionalidades atuais:
+
+- atualizar nome e slug do workspace
+- convidar usuários
+- listar e atualizar memberships
+- alterar role, status e visibilidade de usuários
+- criar times e adicionar membros
+- listar roles e permissions
+- listar pipelines
+- criar campos customizados para contact, organization e lead
+- informar que conectores e automações ficam em telas dedicadas
+
+## API And Workspace Model
+
+O CRM depende da API modular em `apps/api`.
+
+Padrões importantes:
+
+- Auth por cookies de sessão.
+- CSRF em mutations via `GET /auth/csrf` e header `x-csrf-token`.
+- Workspace atual por sessão e header `x-workspace-id`.
+- Isolamento por `workspaceId` em serviços/repositórios.
+- RBAC via `requirePermission` e helpers de escopo para leads, contacts, activities e analytics.
+- Validação de payload com Zod validators por módulo.
+
+Rotas centrais usadas pelo CRM:
+
+```txt
+Auth: /auth/register-owner, /auth/login, /auth/logout, /auth/me, /auth/csrf
+Workspace: /workspaces, /workspaces/switch, /workspaces/:id/invitations
+Contacts: /contacts, /contacts/search, /contacts/import, /contacts/export.csv
+Organizations: /organizations
+Fields: /fields
+Pipeline: /pipelines, /pipelines/:id/stages, /leads, /leads/:id/move
+Activities: /activities, /activity-types, /activity-tags
+Email: /email/accounts, /email/threads, /email/messages/send, /email/templates, /email/campaigns
+Dashboard/Analytics: /dashboard, /dashboard/widgets, /analytics/datasets, /analytics/query
+Automations: /automations, /automations/:id/activate, /automations/:id/runs, /webhooks
+Connectors: /connectors/registry, /connectors/configs, /connectors/oauth/initiate, /connectors/*/callback
+```
+
+## Database Map
+
+Drizzle schema lives in `packages/db/src/schema` and migrations live in `packages/db/migrations`.
+
+CRM-relevant schema groups:
+
+- Workspace/auth: users, sessions, workspaces, workspace memberships, apps, invitations, roles, permissions and teams.
+- CRM records: contacts, contact emails/phones/addresses/tags, organizations, organization emails/phones, leads and pipelines.
+- Operations: activities, activity types, activity tags, email, automations and audit logs.
+- Configuration/reporting: field definitions, dashboards, analytics datasets/metrics/dimensions, connectors and OAuth tokens.
 
 ## Lead Create
 
@@ -233,6 +308,8 @@ Permite:
 - `pnpm --filter @scalyns/crm-web typecheck`: OK em validações recentes
 - `pnpm --filter @scalyns/crm-web build`: OK em validações recentes
 
+Observação: este arquivo descreve o estado observado no código. Sempre rode validações novamente antes de release.
+
 ## Localization
 
 Estado atual:
@@ -252,4 +329,8 @@ Warnings conhecidos:
 - People / Gestão de Pessoas ainda precisa maturação funcional
 - Email ainda precisa maturação funcional
 - Analytics e conectores externos ainda estão em evolução
-- CRM Settings dedicado ainda não centraliza todas as configurações
+- Automations ainda não executa todos os nós que a UI exibe
+- `call_webhook` aparece na UI mas ainda precisa executor backend
+- `lead.won` e `lead.lost` ainda precisam dispatcher de automação dedicado; Slack lead-won tem dispatcher específico inicial
+- Conectores OAuth atuais precisam revisão para criptografia consistente de tokens sensíveis
+- Slack nativo tem implementação inicial; ainda precisa validação em produção, configuração real da JSM e melhorias de UX para selecionar canais/pipelines sem copiar IDs

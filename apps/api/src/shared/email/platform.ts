@@ -1,7 +1,7 @@
 import { sendSmtpEmail, type SmtpConfig } from "@scalyns/email";
 
 import type { ApiEnv } from "../env.js";
-import { badRequest } from "../http/errors.js";
+import { ApiError, badRequest } from "../http/errors.js";
 
 export interface PlatformInvitationEmailInput {
   acceptUrl: string;
@@ -43,14 +43,26 @@ export async function sendPlatformInvitationEmail(env: ApiEnv, input: PlatformIn
       <p style="color:#64748b;font-size:13px;">Scalyns Support</p>
     </div>`;
 
-  await sendSmtpEmail(config, {
-    from: { email: fromEmail, name: fromName },
-    html,
-    replyTo: env.platformEmailReplyTo ?? fromEmail,
-    subject,
-    text,
-    to: [{ email: input.invitedEmail }],
-  });
+  try {
+    await sendSmtpEmail(config, {
+      from: { email: fromEmail, name: fromName },
+      html,
+      replyTo: env.platformEmailReplyTo ?? fromEmail,
+      subject,
+      text,
+      to: [{ email: input.invitedEmail }],
+    });
+  } catch (error) {
+    console.error("[email] platform invitation send failed", {
+      error: errorMessage(error),
+      host: config.host,
+      port: config.port,
+      secure: config.secure,
+      to: input.invitedEmail,
+      username: maskEmailLike(config.username),
+    });
+    throw new ApiError(502, "platform_email_send_failed", "platform_email_send_failed");
+  }
 }
 
 export function platformAppUrl(env: ApiEnv): string {
@@ -70,4 +82,14 @@ function platformSmtpConfig(env: ApiEnv): SmtpConfig | null {
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function maskEmailLike(value: string): string {
+  const [local, domain] = value.split("@");
+  if (!domain) return "***";
+  return `${(local ?? "").slice(0, 2)}***@${domain}`;
 }

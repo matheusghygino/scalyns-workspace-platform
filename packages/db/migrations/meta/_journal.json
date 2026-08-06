@@ -99,6 +99,90 @@
       "when": 1782691200000,
       "tag": "0013_email_mvp",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1783463740770,
+      "tag": "0015_erp_customers",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1783464600000,
+      "tag": "0016_erp_customer_type",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1783465200000,
+      "tag": "0017_erp_vendors",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1783465800000,
+      "tag": "0018_erp_items",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1783476000000,
+      "tag": "0019_erp_item_categories",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1783479600000,
+      "tag": "0020_erp_inventory",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1783483200000,
+      "tag": "0021_erp_quotes",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1783486800000,
+      "tag": "0022_erp_orders",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1783500000000,
+      "tag": "0023_erp_invoices_payments",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1784076000000,
+      "tag": "0024_jobber_persistent_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1784162400000,
+      "tag": "0025_erp_settings",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1784248800000,
+      "tag": "0026_erp_expenses",
+      "breakpoints": true
     }
   ]
 }

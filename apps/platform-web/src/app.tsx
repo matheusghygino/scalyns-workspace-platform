@@ -6,6 +6,7 @@ type Page = "auth" | "workspaces" | "debug" | "denied";
 
 const workspaceIdStorageKey = "scalyns_current_workspace_id";
 const crmUrl = import.meta.env.VITE_CRM_URL ?? "http://localhost:3001";
+const erpUrl = import.meta.env.VITE_ERP_URL ?? "http://localhost:3002";
 
 function useWorkspaceId() {
   const [id, setId] = useState(() => localStorage.getItem(workspaceIdStorageKey) ?? "");
@@ -331,12 +332,12 @@ function WorkspacePage(props: { workspaceId: string; onSwitch: (id: string) => v
             {apps.map((app) => (
               <a
                 className="inline-block rounded bg-blue-600 px-4 py-2 text-sm text-white"
-                href={app.appKey === "crm" ? `${crmUrl}?workspaceId=${props.workspaceId}` : "#"}
+                href={app.appKey === "crm" ? `${crmUrl}?workspaceId=${props.workspaceId}` : app.appKey === "erp" ? `${erpUrl}?workspaceId=${props.workspaceId}` : "#"}
                 key={app.id}
                 rel="noreferrer"
                 target="_blank"
               >
-                {app.appKey === "crm" ? "CRM" : app.appKey}
+                {app.appKey === "crm" ? "CRM" : app.appKey === "erp" ? "ERP" : app.appKey}
               </a>
             ))}
           </div>

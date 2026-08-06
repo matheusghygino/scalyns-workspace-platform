@@ -9,6 +9,7 @@ import { registerConnectorRoutes } from "./modules/connectors/connector.routes.j
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { registerDashboardRoutes } from "./modules/dashboard/dashboard.routes.js";
 import { registerEmailRoutes } from "./modules/email/email.routes.js";
+import { registerErpRoutes } from "./modules/erp/erp.routes.js";
 import { registerContactRoutes } from "./modules/contacts/contacts.routes.js";
 import { registerFieldRoutes } from "./modules/fields/fields.routes.js";
 import { registerMembershipRoutes } from "./modules/memberships/membership.routes.js";
@@ -16,6 +17,7 @@ import { registerOrganizationRoutes } from "./modules/organizations/organization
 import { registerPeopleRoutes } from "./modules/people/people.routes.js";
 import { registerPipelineRoutes } from "./modules/pipelines/pipeline.routes.js";
 import { registerRoleRoutes } from "./modules/roles/role.routes.js";
+import { registerSlackRoutes } from "./modules/slack/slack.routes.js";
 import { registerTeamRoutes } from "./modules/teams/team.routes.js";
 import { registerUserRoutes } from "./modules/users/user.routes.js";
 import { registerWorkspaceRoutes } from "./modules/workspaces/workspace.routes.js";
@@ -106,9 +108,11 @@ function createRouter(): Router {
   registerConnectorRoutes(router);
   registerDashboardRoutes(router);
   registerEmailRoutes(router);
+  registerErpRoutes(router);
   registerPeopleRoutes(router);
   registerPipelineRoutes(router);
   registerRoleRoutes(router);
+  registerSlackRoutes(router);
   registerTeamRoutes(router);
   registerUserRoutes(router);
 

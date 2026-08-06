@@ -51,9 +51,26 @@ services:
 ## Current Images
 
 ```text
-matheushygino/scalyns-api:v0.2.0
-matheushygino/scalyns-crm-web:v0.2.0
+matheushygino/scalyns-api:v0.2.6
+matheushygino/scalyns-crm-web:v0.2.6
 matheushygino/scalyns-erp-web: (upcoming)
+```
+
+Published manifests:
+
+```text
+matheushygino/scalyns-api:v0.2.6
+sha256:e7525814f28202e5581ef325444e05a711be8fb850476214ed261d828cdaec1e
+
+matheushygino/scalyns-crm-web:v0.2.6
+sha256:6ae15613813433cd2e5598718abea34fae200867cb5e70e4dd88943cb3a063eb
+```
+
+Pull and deploy:
+
+```bash
+docker compose pull
+docker compose up -d
 ```
 
 ## Local Files

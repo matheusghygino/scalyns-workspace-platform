@@ -106,6 +106,7 @@ export function LeadDetailModal(props: Props) {
   const nextStage = currentStageIndex < sortedStages.length - 1 ? sortedStages[currentStageIndex + 1] : null;
   const prevStage = currentStageIndex > 0 ? sortedStages[currentStageIndex - 1] : null;
   const visibleFields = props.fields.filter((field) => isFieldVisibleForStage(field, lead.pipelineId, lead.stageId));
+  const primaryContact = lead.primaryContact ?? contactSummaryFromDetail(contactDetail);
 
   async function handleMove(stageId: string) {
     if (movementLoading) return;
@@ -225,8 +226,8 @@ export function LeadDetailModal(props: Props) {
             </div>
           </div>
           <div className="flex-1 space-y-4 p-5">
-            {lead.primaryContact ? (
-              <ContactCard contact={lead.primaryContact} detail={contactDetail} workspaceId={props.workspaceId} onUpdated={setContactDetail} />
+            {primaryContact ? (
+              <ContactCard contact={primaryContact} detail={contactDetail} workspaceId={props.workspaceId} onUpdated={setContactDetail} />
             ) : lead.primaryContactId ? (
               <p className="text-sm text-slate-500">{t("common.loading")}</p>
             ) : (
@@ -242,21 +243,21 @@ export function LeadDetailModal(props: Props) {
             )}
 
             {/* Quick actions */}
-            {(lead.primaryContact || linkedOrganization) ? (
+            {(primaryContact || linkedOrganization) ? (
               <section>
                 <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Quick Actions</h4>
                 <div className="flex flex-wrap gap-2">
-                  {primaryContactPhone(lead.primaryContact, contactDetail) ? (
+                  {primaryContactPhone(primaryContact, contactDetail) ? (
                     <>
-                      <QuickActionButton icon={<PhoneIcon />} label={t("common.phone")} onClick={() => window.open(`tel:${primaryContactPhone(lead.primaryContact, contactDetail)}`)} />
-                      <QuickActionButton icon={<MessageIcon />} label="WhatsApp" onClick={() => window.open(`https://wa.me/${primaryContactPhone(lead.primaryContact, contactDetail)!.replace(/[^0-9]/g, "")}`)} />
-                      <QuickActionButton icon={<CopyIcon />} label="Copy" onClick={() => navigator.clipboard.writeText(primaryContactPhone(lead.primaryContact, contactDetail)!)} />
+                      <QuickActionButton icon={<PhoneIcon />} label={t("common.phone")} onClick={() => window.open(`tel:${primaryContactPhone(primaryContact, contactDetail)}`)} />
+                      <QuickActionButton icon={<MessageIcon />} label="WhatsApp" onClick={() => window.open(`https://wa.me/${primaryContactPhone(primaryContact, contactDetail)!.replace(/[^0-9]/g, "")}`)} />
+                      <QuickActionButton icon={<CopyIcon />} label="Copy" onClick={() => navigator.clipboard.writeText(primaryContactPhone(primaryContact, contactDetail)!)} />
                     </>
                   ) : null}
-                  {primaryContactEmail(lead.primaryContact, contactDetail) ? (
+                  {primaryContactEmail(primaryContact, contactDetail) ? (
                     <>
-                      <QuickActionButton icon={<MailIcon />} label={t("common.email")} onClick={() => window.open(`mailto:${primaryContactEmail(lead.primaryContact, contactDetail)}`)} />
-                      <QuickActionButton icon={<CopyIcon />} label="Copy" onClick={() => navigator.clipboard.writeText(primaryContactEmail(lead.primaryContact, contactDetail)!)} />
+                      <QuickActionButton icon={<MailIcon />} label={t("common.email")} onClick={() => window.open(`mailto:${primaryContactEmail(primaryContact, contactDetail)}`)} />
+                      <QuickActionButton icon={<CopyIcon />} label="Copy" onClick={() => navigator.clipboard.writeText(primaryContactEmail(primaryContact, contactDetail)!)} />
                     </>
                   ) : null}
                   {linkedOrganization?.domain ? (
@@ -824,6 +825,12 @@ function renderCustomValue(field: FieldDefinition, value: unknown) {
   if ((field.dataType === "date" || field.dataType === "datetime") && typeof value === "string") return value ? new Date(value).toLocaleString() : "-";
   if (field.dataType === "multi_select" && Array.isArray(value)) return value.map(String).join(", ") || "-";
   return String(value ?? "-");
+}
+
+function contactSummaryFromDetail(detail: ContactDetail | null): ContactSummary | null {
+  const contact = detail?.contact;
+  if (!contact?.id) return null;
+  return { email: contact.primaryEmail, firstName: contact.firstName, fullName: contact.fullName, id: contact.id, lastName: contact.lastName, phone: contact.primaryPhone };
 }
 
 function primaryContactEmail(summary: ContactSummary | null | undefined, detail: ContactDetail | null) {

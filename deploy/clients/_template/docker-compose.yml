@@ -18,7 +18,7 @@ services:
       - scalyns_internal
 
   scalyns_api:
-    image: matheushygino/scalyns-api:v0.2.2
+    image: matheushygino/scalyns-api:v0.2.6
     container_name: scalyns_api_CLIENT_SLUG
     restart: unless-stopped
     depends_on:
@@ -52,6 +52,9 @@ services:
       META_APP_ID: ""
       META_APP_SECRET: ""
       META_REDIRECT_URI: ""
+      JOBBER_CLIENT_ID: ""
+      JOBBER_CLIENT_SECRET: ""
+      JOBBER_REDIRECT_URI: ""
     command: sh -c "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"
     networks:
       - edge
@@ -69,7 +72,7 @@ services:
       - "traefik.http.services.scalyns-api-CLIENT_SLUG.loadbalancer.server.port=4000"
 
   scalyns_crm_web:
-    image: matheushygino/scalyns-crm-web:v0.2.2
+    image: matheushygino/scalyns-crm-web:v0.2.6
     container_name: scalyns_crm_web_CLIENT_SLUG
     restart: unless-stopped
     depends_on:

@@ -9,9 +9,11 @@ The MVP is live for real client usage with dedicated production deployments and 
 Current production image version:
 
 ```text
-matheushygino/scalyns-api:v0.2.0
-matheushygino/scalyns-crm-web:v0.2.0
+matheushygino/scalyns-api:v0.2.6
+matheushygino/scalyns-crm-web:v0.2.6
 ```
+
+Current CRM release includes dashboard full-report exports in CSV, HTML, and XLSX formats, plus the Jobber read-only connector V1 for operational comparison.
 
 ## Production Deployments
 
@@ -82,6 +84,14 @@ Owner: Matheus Hygino <matheus.hygino@scalyns.com>
   - move lead.
   - send email.
 - Email automation action supports account/template selection.
+
+### Connectors And Integrations
+
+- Connector registry and workspace connector configs.
+- OAuth framework for Google and Meta connectors.
+- Initial Google Analytics and Google Ads sync paths.
+- Webhook endpoint records exist for automations.
+- Slack native integration is planned next for JSM inbound lead creation and outbound won-lead notifications.
 
 ## Important Technical Decisions
 
@@ -161,6 +171,7 @@ Desktop-preferred areas:
 
 ### High Priority
 
+- Build native Slack integration for JSM: create leads from structured Slack messages and notify fixed Slack channels on key CRM events.
 - Add automated backups for each dedicated deployment.
 - Improve mobile navigation and daily-use flows.
 - Improve email inbox polish based on daily usage.

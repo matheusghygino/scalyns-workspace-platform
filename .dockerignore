@@ -15,5 +15,6 @@ dist
 *.crt
 *.p12
 *.sql
+!packages/db/migrations/*.sql
 *.dump
 *.backup

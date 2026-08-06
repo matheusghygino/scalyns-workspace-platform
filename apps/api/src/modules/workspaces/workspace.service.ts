@@ -52,7 +52,7 @@ export async function createWorkspace(database: typeof db, input: { name: string
 
     await d.update(sessions).set({ currentWorkspaceId: workspace.id }).where(eq(sessions.id, actor.sessionId));
 
-    await d.insert(workspaceApps).values({ appKey: "crm", workspaceId: workspace.id }).onConflictDoNothing();
+    await d.insert(workspaceApps).values([{ appKey: "crm", workspaceId: workspace.id }, { appKey: "erp", workspaceId: workspace.id }]).onConflictDoNothing();
     await createDefaultPipeline(d, { createdByMembershipId: membership.id, workspaceId: workspace.id });
 
     await createAuditLog(d, {

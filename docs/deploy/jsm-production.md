@@ -22,8 +22,8 @@ This is preferable to building on the VPS because it gives reproducible releases
 Example image names:
 
 ```txt
-ghcr.io/YOUR_ORG/scalyns-api:2026-06-29
-ghcr.io/YOUR_ORG/scalyns-crm-web:2026-06-29
+matheushygino/scalyns-api:v0.2.16
+matheushygino/scalyns-crm-web:v0.2.16
 ```
 
 Fast first deploy alternative:
@@ -67,21 +67,29 @@ VITE_API_URL=/api
 If using registry images, also set:
 
 ```txt
-SCALYNS_API_IMAGE=ghcr.io/YOUR_ORG/scalyns-api:<tag>
-SCALYNS_CRM_WEB_IMAGE=ghcr.io/YOUR_ORG/scalyns-crm-web:<tag>
-SCALYNS_ERP_WEB_IMAGE=ghcr.io/YOUR_ORG/scalyns-erp-web:<tag>
+SCALYNS_API_IMAGE=matheushygino/scalyns-api:v0.2.16
+SCALYNS_CRM_WEB_IMAGE=matheushygino/scalyns-crm-web:v0.2.16
+SCALYNS_ERP_WEB_IMAGE=matheushygino/scalyns-erp-web:<tag>
 ERP_HOST=erp.clientdomain.com
 ```
 
 ## Build And Push Images
 
-Example with GHCR:
+Current Docker Hub release:
 
 ```bash
-docker build -f Dockerfile.api.prod -t ghcr.io/YOUR_ORG/scalyns-api:2026-06-29 .
-docker build -f Dockerfile.crm-web.prod -t ghcr.io/YOUR_ORG/scalyns-crm-web:2026-06-29 .
-docker push ghcr.io/YOUR_ORG/scalyns-api:2026-06-29
-docker push ghcr.io/YOUR_ORG/scalyns-crm-web:2026-06-29
+docker pull matheushygino/scalyns-api:v0.2.16
+docker pull matheushygino/scalyns-crm-web:v0.2.16
+```
+
+Published manifests:
+
+```text
+matheushygino/scalyns-api:v0.2.16
+sha256:196d706a26aaff873c779a8b40f1139f4ba7cc393dd5ee4cd0601302a0302bea
+
+matheushygino/scalyns-crm-web:v0.2.16
+sha256:c79d60a2fb68a9c7bf3921b2f0f1e903e9477b0795a3c520d5760c1518f6d4bb
 ```
 
 ## Deploy

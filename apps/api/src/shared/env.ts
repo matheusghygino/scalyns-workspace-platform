@@ -11,6 +11,7 @@ const apiEnvSchema = z.object({
       if (v === "false" || v === "0") return false;
       return undefined;
     }),
+  COOKIE_DOMAIN: z.string().optional().transform(emptyToUndefined),
   CSRF_SECRET: z.string().min(16).optional(),
   DATABASE_URL: z.string().url().startsWith("postgresql://"),
   GOOGLE_CLIENT_ID: z.string().optional().transform(emptyToUndefined),
@@ -20,6 +21,13 @@ const apiEnvSchema = z.object({
   META_APP_ID: z.string().optional().transform(emptyToUndefined),
   META_APP_SECRET: z.string().optional().transform(emptyToUndefined),
   META_REDIRECT_URI: z.string().optional().transform(emptyToUndefined).pipe(z.string().url().optional()),
+  SLACK_CLIENT_ID: z.string().optional().transform(emptyToUndefined),
+  SLACK_CLIENT_SECRET: z.string().optional().transform(emptyToUndefined),
+  SLACK_REDIRECT_URI: z.string().optional().transform(emptyToUndefined).pipe(z.string().url().optional()),
+  SLACK_SIGNING_SECRET: z.string().optional().transform(emptyToUndefined),
+  JOBBER_CLIENT_ID: z.string().optional().transform(emptyToUndefined),
+  JOBBER_CLIENT_SECRET: z.string().optional().transform(emptyToUndefined),
+  JOBBER_REDIRECT_URI: z.string().optional().transform(emptyToUndefined).pipe(z.string().url().optional()),
   PLATFORM_EMAIL_FROM: z.string().optional().transform(emptyToUndefined).pipe(z.string().email().optional()),
   PLATFORM_EMAIL_FROM_NAME: z.string().optional().transform(emptyToUndefined),
   PLATFORM_EMAIL_REPLY_TO: z.string().optional().transform(emptyToUndefined).pipe(z.string().email().optional()),
@@ -39,6 +47,7 @@ const apiEnvSchema = z.object({
 });
 
 export interface ApiEnv {
+  cookieDomain?: string;
   cookieSecure: boolean;
   csrfSecret: string;
   databaseUrl: string;
@@ -49,6 +58,13 @@ export interface ApiEnv {
   metaAppId?: string;
   metaAppSecret?: string;
   metaRedirectUri?: string;
+  slackClientId?: string;
+  slackClientSecret?: string;
+  slackRedirectUri?: string;
+  slackSigningSecret?: string;
+  jobberClientId?: string;
+  jobberClientSecret?: string;
+  jobberRedirectUri?: string;
   platformEmailFrom?: string;
   platformEmailFromName?: string;
   platformEmailReplyTo?: string;
@@ -77,6 +93,7 @@ export function loadApiEnv(env: NodeJS.ProcessEnv = process.env): ApiEnv {
   const parsed = apiEnvSchema.parse({
     API_PORT: env.API_PORT ?? env.PORT,
     COOKIE_SECURE: env.COOKIE_SECURE,
+    COOKIE_DOMAIN: env.COOKIE_DOMAIN,
     CSRF_SECRET: env.CSRF_SECRET,
     DATABASE_URL: env.DATABASE_URL,
     GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID,
@@ -86,6 +103,13 @@ export function loadApiEnv(env: NodeJS.ProcessEnv = process.env): ApiEnv {
     META_APP_ID: env.META_APP_ID,
     META_APP_SECRET: env.META_APP_SECRET,
     META_REDIRECT_URI: env.META_REDIRECT_URI,
+    SLACK_CLIENT_ID: env.SLACK_CLIENT_ID,
+    SLACK_CLIENT_SECRET: env.SLACK_CLIENT_SECRET,
+    SLACK_REDIRECT_URI: env.SLACK_REDIRECT_URI,
+    SLACK_SIGNING_SECRET: env.SLACK_SIGNING_SECRET,
+    JOBBER_CLIENT_ID: env.JOBBER_CLIENT_ID,
+    JOBBER_CLIENT_SECRET: env.JOBBER_CLIENT_SECRET,
+    JOBBER_REDIRECT_URI: env.JOBBER_REDIRECT_URI,
     PLATFORM_EMAIL_FROM: env.PLATFORM_EMAIL_FROM,
     PLATFORM_EMAIL_FROM_NAME: env.PLATFORM_EMAIL_FROM_NAME,
     PLATFORM_EMAIL_REPLY_TO: env.PLATFORM_EMAIL_REPLY_TO,
@@ -117,6 +141,7 @@ export function loadApiEnv(env: NodeJS.ProcessEnv = process.env): ApiEnv {
   }
 
   return {
+    cookieDomain: parsed.COOKIE_DOMAIN,
     cookieSecure: parsed.COOKIE_SECURE ?? parsed.NODE_ENV === "production",
     csrfSecret: parsed.CSRF_SECRET ?? "development-csrf-secret-change-me",
     databaseUrl: parsed.DATABASE_URL,
@@ -127,6 +152,13 @@ export function loadApiEnv(env: NodeJS.ProcessEnv = process.env): ApiEnv {
     metaAppId: parsed.META_APP_ID,
     metaAppSecret: parsed.META_APP_SECRET,
     metaRedirectUri: parsed.META_REDIRECT_URI,
+    slackClientId: parsed.SLACK_CLIENT_ID,
+    slackClientSecret: parsed.SLACK_CLIENT_SECRET,
+    slackRedirectUri: parsed.SLACK_REDIRECT_URI,
+    slackSigningSecret: parsed.SLACK_SIGNING_SECRET,
+    jobberClientId: parsed.JOBBER_CLIENT_ID,
+    jobberClientSecret: parsed.JOBBER_CLIENT_SECRET,
+    jobberRedirectUri: parsed.JOBBER_REDIRECT_URI,
     platformEmailFrom: parsed.PLATFORM_EMAIL_FROM,
     platformEmailFromName: parsed.PLATFORM_EMAIL_FROM_NAME,
     platformEmailReplyTo: parsed.PLATFORM_EMAIL_REPLY_TO,

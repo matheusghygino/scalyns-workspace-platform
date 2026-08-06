@@ -20,12 +20,14 @@ export function parseCookies(cookieHeader: string | undefined): Map<string, stri
 
 export function createSessionCookie(token: string, expiresAt: Date, env: ApiEnv): string {
   const secure = env.cookieSecure ? "; Secure" : "";
+  const domain = env.cookieDomain ? `; Domain=${env.cookieDomain}` : "";
 
-  return `${sessionCookieName}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Expires=${expiresAt.toUTCString()}${secure}`;
+  return `${sessionCookieName}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Expires=${expiresAt.toUTCString()}${domain}${secure}`;
 }
 
 export function clearSessionCookie(env: ApiEnv): string {
   const secure = env.cookieSecure ? "; Secure" : "";
+  const domain = env.cookieDomain ? `; Domain=${env.cookieDomain}` : "";
 
-  return `${sessionCookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
+  return `${sessionCookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${domain}${secure}`;
 }

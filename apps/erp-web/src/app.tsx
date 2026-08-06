@@ -1,6 +1,16 @@
 import { fetchJson, getStoredWorkspaceId, setStoredWorkspaceId, setLocale, getLocale, t } from "@scalyns/sdk";
-import { ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { CustomersPage } from "./pages/customers-page";
 import { DashboardPage } from "./pages/dashboard-page";
+import { ExpensesPage } from "./pages/expenses-page";
+import { InventoryPage } from "./pages/inventory-page";
+import { InvoicesPage } from "./pages/invoices-page";
+import { ItemsPage } from "./pages/items-page";
+import { OrdersPage } from "./pages/orders-page";
+import { QuotesPage } from "./pages/quotes-page";
+import { ReportsPage } from "./pages/reports-page";
+import { SettingsPage } from "./pages/settings-page";
+import { VendorsPage } from "./pages/vendors-page";
 
 type ErpPage = "dashboard" | "customers" | "vendors" | "items" | "inventory" | "quotes" | "orders" | "invoices" | "payments" | "expenses" | "reports" | "settings";
 
@@ -111,7 +121,7 @@ export function App() {
           </ul>
         </nav>
         <main className="min-w-0 flex-1 overflow-auto p-6">
-          {page === "dashboard" ? <DashboardPage workspaceId={workspace!.id} /> : <PlaceholderPage label={t(`nav.${page}`)} />}
+          {page === "dashboard" ? <DashboardPage workspaceId={workspace!.id} /> : page === "customers" ? <CustomersPage workspaceId={workspace!.id} /> : page === "vendors" ? <VendorsPage workspaceId={workspace!.id} /> : page === "items" ? <ItemsPage workspaceId={workspace!.id} /> : page === "inventory" ? <InventoryPage workspaceId={workspace!.id} /> : page === "quotes" ? <QuotesPage workspaceId={workspace!.id} /> : page === "orders" ? <OrdersPage workspaceId={workspace!.id} /> : page === "invoices" ? <InvoicesPage workspaceId={workspace!.id} /> : page === "expenses" ? <ExpensesPage workspaceId={workspace!.id} /> : page === "reports" ? <ReportsPage workspaceId={workspace!.id} /> : page === "settings" ? <SettingsPage workspaceId={workspace!.id} /> : <PlaceholderPage label={t(`nav.${page}`)} />}
         </main>
       </div>
     </div>
@@ -123,10 +133,10 @@ const sidebarItems = [
   { key: "customers", label: "erp.customers" },
   { key: "vendors", label: "erp.vendors" },
   { key: "items", label: "erp.products_services" },
+  { key: "quotes", label: "erp.quotes_list" },
+  { key: "orders", label: "erp.orders_list" },
+  { key: "invoices", label: "erp.invoices_list" },
   { key: "inventory", label: "erp.inventory" },
-  { key: "quotes", label: "erp.quotes" },
-  { key: "orders", label: "erp.orders" },
-  { key: "invoices", label: "erp.invoices" },
   { key: "payments", label: "erp.payments" },
   { key: "expenses", label: "erp.expenses" },
   { key: "reports", label: "erp.reports" },

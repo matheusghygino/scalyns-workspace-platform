@@ -88,6 +88,16 @@ export class Router {
 }
 
 export async function readJson(request: IncomingMessage, maxBytes = 1_000_000): Promise<unknown> {
+  const raw = await readRawBody(request, maxBytes);
+
+  if (!raw) {
+    return {};
+  }
+
+  return JSON.parse(raw);
+}
+
+export async function readRawBody(request: IncomingMessage, maxBytes = 1_000_000): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
 
@@ -99,10 +109,10 @@ export async function readJson(request: IncomingMessage, maxBytes = 1_000_000): 
   }
 
   if (chunks.length === 0) {
-    return {};
+    return "";
   }
 
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 export function sendJson(response: ServerResponse, status: number, payload: unknown, headers: Record<string, string | string[]> = {}) {

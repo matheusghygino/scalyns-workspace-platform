@@ -2,6 +2,28 @@ import type { ConnectorDefinition } from "./connector.types.js";
 
 export const connectorRegistry: ConnectorDefinition[] = [
   {
+    key: "jobber",
+    label: "Jobber",
+    description: "Sync Jobber clients, requests, jobs, visits and invoices as read-only operational data for CRM comparison and reporting.",
+    icon: "J",
+    provider: "jobber",
+    supports: ["clients", "requests", "jobs", "visits", "invoices", "crm_comparison"],
+    oauthRequired: true,
+    configFields: [],
+    status: "available",
+  },
+  {
+    key: "slack",
+    label: "Slack",
+    description: "Create CRM leads from structured Slack messages and send CRM event notifications to fixed Slack channels.",
+    icon: "#",
+    provider: "slack",
+    supports: ["lead_creation", "lead_won_notifications", "crm_events"],
+    oauthRequired: true,
+    configFields: [],
+    status: "available",
+  },
+  {
     key: "google_analytics",
     label: "Google Analytics",
     description: "Import website traffic, sessions, conversions and user behavior data from Google Analytics 4.",

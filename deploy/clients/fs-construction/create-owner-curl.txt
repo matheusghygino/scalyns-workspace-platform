@@ -1,5 +1,5 @@
 curl -X POST https://crm.fsconstructionandremodeling.com/api/auth/register-owner \
   -H 'content-type: application/json' \
-  -d '{"email":"fs12construction@gmail.com","name":"Fernando Silva","password":"CHANGE_ME_STRONG_PASSWORD","workspaceName":"FS Construction"}'
+  -d '{"email":"matheus.hygino@scalyns.com","name":"Matheus hygino","password":"J7u7e4r2d2@21","workspaceName":"FS Construction"}'
 
 After first login, invite matheus.hygino@scalyns.com as Admin from Settings > Users.

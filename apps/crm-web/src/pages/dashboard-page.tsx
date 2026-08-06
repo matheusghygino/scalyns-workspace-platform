@@ -188,6 +188,19 @@ export function DashboardPage(props: { workspaceId: string }) {
     await loadAll();
   }
 
+  async function exportDashboardReport(format: "csv" | "html" | "xlsx") {
+    setError("");
+    const query = dashboardQuery(filters, comparePeriod);
+    const response = await fetchJson(`/dashboard/report.${format}${query ? `?${query}` : ""}`, {
+      workspaceId: props.workspaceId,
+    });
+    if (!response.ok) {
+      setError(t("dashboard.error_export_report"));
+      return;
+    }
+    downloadBlob(await response.blob(), `dashboard-report-${toInputDate(new Date())}.${format}`);
+  }
+
   const externalDatasets = datasets.filter((dataset) => dataset.sourceType === "external_future");
   const widgetDatasets = datasets.filter((dataset) => dataset.status === "available");
 
@@ -217,6 +230,30 @@ export function DashboardPage(props: { workspaceId: string }) {
                 onClick={() => void loadAll()}
               >
                 {t("common.refresh")}
+              </button>
+              <button
+                className="rounded-2xl border border-white/20 px-4 py-2 text-sm font-semibold text-white"
+                disabled={!payload?.widgets.length}
+                type="button"
+                onClick={() => void exportDashboardReport("csv")}
+              >
+                {t("dashboard.export_full_csv")}
+              </button>
+              <button
+                className="rounded-2xl border border-white/20 px-4 py-2 text-sm font-semibold text-white"
+                disabled={!payload?.widgets.length}
+                type="button"
+                onClick={() => void exportDashboardReport("html")}
+              >
+                {t("dashboard.export_report")}
+              </button>
+              <button
+                className="rounded-2xl border border-white/20 px-4 py-2 text-sm font-semibold text-white"
+                disabled={!payload?.widgets.length}
+                type="button"
+                onClick={() => void exportDashboardReport("xlsx")}
+              >
+                {t("dashboard.export_xlsx")}
               </button>
               <button
                 className="hidden rounded-2xl border border-white/20 px-4 py-2 text-sm font-semibold text-white md:inline-flex"
@@ -797,23 +834,32 @@ function drilldown(widget: DashboardWidget, row?: Record<string, unknown>) {
 function exportWidgetCsv(widget: DashboardWidget) {
   const rows = widget.data?.rows ?? [];
   if (rows.length === 0) return;
-  const headers = Object.keys(rows[0]!).join(",");
-  const csvLines = rows.map((row) =>
-    Object.values(row)
-      .map((value) => {
-        const str = String(value ?? "");
-        return str.includes(",") || str.includes('"') ? `"${str.replace(/"/g, '""')}"` : str;
-      })
-      .join(","),
-  );
-  const csv = `${headers}\n${csvLines.join("\n")}`;
-  const blob = new Blob([csv], { type: "text/csv" });
+  const headers = Object.keys(rows[0]!);
+  const csv = toCsv([headers, ...rows.map((row) => headers.map((header) => row[header]))]);
+  downloadText(`\uFEFF${csv}`, `${widget.metricKey}.csv`, "text/csv;charset=utf-8");
+}
+
+function downloadText(text: string, filename: string, type: string) {
+  const blob = new Blob([text], { type });
+  downloadBlob(blob, filename);
+}
+
+function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${widget.metricKey}.csv`;
+  a.download = filename;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function toCsv(rows: unknown[][]) {
+  return rows.map((row) => row.map(csvEscape).join(",")).join("\n");
+}
+
+function csvEscape(value: unknown) {
+  const str = String(value ?? "");
+  return str.includes(",") || str.includes('"') || str.includes("\n") ? `"${str.replace(/"/g, '""')}"` : str;
 }
 function getApiErrorMessage(payload: unknown) {
   if (payload && typeof payload === "object" && "error" in payload)
