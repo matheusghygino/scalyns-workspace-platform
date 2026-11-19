@@ -51,7 +51,7 @@ Current published digest:
 
 ```text
   matheushygino/scalyns-mcp-gateway:v0.4.2
-sha256:ba92e0479c0a27a9803ebb2f09c54efa4e2a5e6c37d0a4d3efa75481ec3d2481
+sha256:714985ac8d22b62ed7d45f6c96864ed097d0c08822db1ec4263d44a2d67fa66b
 ```
 
 Direct tenants require API `matheushygino/scalyns-api:v1.16.0-rc.3` or later, which accepts `MCP_EXECUTOR_CLIENTS_JSON` and the full automation/template tool catalog. See [gateway testing](../../docs/mcp/gateway-testing.md) for the acceptance checklist.
