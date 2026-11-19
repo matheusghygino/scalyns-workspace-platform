@@ -18,7 +18,7 @@ services:
       - scalyns_internal
 
   scalyns_api:
-    image: ${SCALYNS_API_IMAGE:-matheushygino/scalyns-api:v1.9.0}
+    image: ${SCALYNS_API_IMAGE:-matheushygino/scalyns-api:v1.16.0-rc.4}
     container_name: scalyns_api_erp_demo
     restart: unless-stopped
     depends_on:
@@ -72,7 +72,7 @@ services:
       - "traefik.http.services.scalyns-api-erp-demo.loadbalancer.server.port=4000"
 
   scalyns_worker:
-    image: ${SCALYNS_API_IMAGE:-matheushygino/scalyns-api:v1.9.0}
+    image: ${SCALYNS_API_IMAGE:-matheushygino/scalyns-api:v1.16.0-rc.4}
     container_name: scalyns_worker_erp_demo
     restart: unless-stopped
     depends_on:
@@ -91,7 +91,7 @@ services:
       - scalyns_internal
 
   scalyns_erp_web:
-    image: ${SCALYNS_ERP_WEB_IMAGE:-matheushygino/scalyns-erp-web:v1.9.0}
+    image: ${SCALYNS_ERP_WEB_IMAGE:-matheushygino/scalyns-erp-web:v1.16.0-rc.4}
     container_name: scalyns_erp_web_demo
     restart: unless-stopped
     depends_on:

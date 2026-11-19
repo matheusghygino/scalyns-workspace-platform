@@ -6,7 +6,7 @@ import test from "node:test";
 const url = process.env.MARKETING_TEST_DATABASE_URL;
 test("Marketing sequences: activation, enrollment, eligibility, suppression and cancellation", { skip: url ? false : "Run node scripts/test-integrations.mjs --marketing", timeout: 120_000 }, async (suite) => {
   process.env.DATABASE_URL = url;
-  const { db, pool, seedCore, workspaces, users, workspaceMemberships, workspaceApps, membershipAppGrants, pipelines, pipelineStages, contacts, leads, emailAccounts, emailTemplates } = await import("@scalyns/db");
+  const { db, pool, seedCore, workspaces, users, workspaceMemberships, workspaceApps, membershipAppGrants, pipelines, pipelineStages, contacts, leads, emailAccounts, emailTemplates, erpCustomers, erpInvoices } = await import("@scalyns/db");
   const { migrate } = await import("drizzle-orm/node-postgres/migrator");
   const { copyDefaultRolesToWorkspace } = await import("../workspaces/workspace.bootstrap.js");
   const { hashPassword } = await import("../../shared/auth/passwords.js");
@@ -92,7 +92,14 @@ test("Marketing sequences: activation, enrollment, eligibility, suppression and 
       await consumeBudget(db, workspace!.id, "email", day, active.timezone);
       assert.equal(await reserveBudget(db, { channel: "email", day, limit: 20, timezone: active.timezone, workspaceId: workspace!.id }), null);
     });
-    await suite.test("generic import supports dry-run and administrative delivery retry", async () => {
+    await suite.test("ERP paid invoice stops the sequence", async () => {
+      const buyer = await leadWithEmail("paid@example.test");
+      const [customer] = await db.insert(erpCustomers).values({ workspaceId: workspace!.id, displayName: "Paid customer", crmContactId: buyer.contact.id, primaryEmail: buyer.contact.primaryEmail }).returning();
+      await db.insert(erpInvoices).values({ workspaceId: workspace!.id, customerId: customer!.id, customerName: "Paid customer", number: `INV-${randomUUID()}`, status: "paid", paidAt: new Date(), total: "100.00", subtotal: "100.00", amountPaid: "100.00", balanceDue: "0.00" });
+      const preview = await importMarketingEnrollments(db, sequence.id, { dryRun: true, enteredAt: new Date(Date.now() - 61 * 86_400_000).toISOString(), leadIds: [buyer.lead.id] }, actor);
+      assert.equal(preview.results[0]?.eligible, false);
+      assert.equal(preview.results[0]?.reason, "purchased");
+    });    await suite.test("generic import supports dry-run and administrative delivery retry", async () => {
       const candidate = await leadWithEmail("import@example.test");
       const enteredAt = new Date(Date.now() - 61 * 86_400_000).toISOString();
       const preview = await importMarketingEnrollments(db, sequence.id, { dryRun: true, enteredAt, leadIds: [candidate.lead.id] }, actor);

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { and, count, eq, gte, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, count, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import {
   communicationMessages,
   contactEmailPreferences,
   contacts,
   crmServices,
   emailMessages,
+  erpCustomers,
+  erpInvoices,
   leads,
   marketingSequenceDeliveries,
   pipelineStages,
@@ -295,6 +297,21 @@ async function evaluationSignals(database: typeof db, sequence: SequenceRow, enr
     or(gte(crmServices.completedAt, enrollment.enteredAt), gte(crmServices.occurredAt, enrollment.enteredAt)),
   )).limit(1);
   if (completed) return { eligible: false, reason: "purchased" };
+  const [paidInvoice] = await database.select({ id: erpInvoices.id }).from(erpInvoices).innerJoin(erpCustomers, eq(erpCustomers.id, erpInvoices.customerId)).where(and(
+    eq(erpInvoices.workspaceId, sequence.workspaceId),
+    isNull(erpInvoices.archivedAt),
+    eq(erpInvoices.status, "paid"),
+    or(
+      gte(erpInvoices.paidAt, enrollment.enteredAt),
+      and(isNull(erpInvoices.paidAt), gte(erpInvoices.updatedAt, enrollment.enteredAt)),
+    ),
+    or(
+      eq(erpCustomers.crmContactId, enrollment.contactId),
+      eq(sql`lower(${erpCustomers.primaryEmail})`, email),
+      eq(sql`lower(${erpInvoices.billingEmail})`, email),
+    ),
+  )).limit(1);
+  if (paidInvoice) return { eligible: false, reason: "purchased" };
   const [scheduled] = await database.select({ id: crmServices.id }).from(crmServices).where(and(
     eq(crmServices.workspaceId, sequence.workspaceId),
     or(eq(crmServices.contactId, enrollment.contactId), eq(crmServices.leadId, enrollment.leadId)),

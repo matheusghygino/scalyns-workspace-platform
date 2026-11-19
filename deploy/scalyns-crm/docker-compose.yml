@@ -24,7 +24,7 @@ services:
       - scalyns_internal
 
   scalyns_api:
-    image: matheushygino/scalyns-api:v1.13.0-rc.30
+    image: matheushygino/scalyns-api:v1.16.0-rc.4
     container_name: scalyns_api
     restart: unless-stopped
     depends_on:
@@ -120,7 +120,7 @@ services:
 
   # Sem este serviÃ§o, jobs de Jobber e anÃ¡lises de IA ficam pendentes para sempre.
   scalyns_worker:
-    image: matheushygino/scalyns-api:v1.13.0-rc.30
+    image: matheushygino/scalyns-api:v1.16.0-rc.4
     container_name: scalyns_worker
     restart: unless-stopped
     depends_on:
@@ -138,7 +138,7 @@ services:
       - scalyns_internal
 
   scalyns_crm_web:
-    image: matheushygino/scalyns-crm-web:v1.13.0-rc.30
+    image: matheushygino/scalyns-crm-web:v1.16.0-rc.4
     container_name: scalyns_crm_web
     restart: unless-stopped
     depends_on:
