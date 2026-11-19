@@ -3,6 +3,9 @@ import { oauthTokens } from "@scalyns/db";
 import { and, desc, eq } from "drizzle-orm";
 
 import { badRequest } from "../../../shared/http/errors.js";
+import { assertIntegrationUse } from "../../integrations/integration.policy.js";
+import { readIntegrationToken } from "../../integrations/integration.credentials.js";
+import { encryptSecret } from "../../../shared/crypto/secrets.js";
 
 interface Ga4FetchInput {
   connectorConfigId: string;
@@ -12,6 +15,7 @@ interface Ga4FetchInput {
   dimensions: string[];
   startDate: string;
   endDate: string;
+  secretsEncryptionKey?: string;
 }
 
 interface Ga4FetchResult {
@@ -21,6 +25,7 @@ interface Ga4FetchResult {
 }
 
 export async function fetchGa4Data(database: typeof db, input: Ga4FetchInput): Promise<Ga4FetchResult> {
+  await assertIntegrationUse(database, input.workspaceId, input.connectorConfigId, "analytics.read");
   const token = await database
     .select()
     .from(oauthTokens)
@@ -37,7 +42,7 @@ export async function fetchGa4Data(database: typeof db, input: Ga4FetchInput): P
   if (!token[0]) throw badRequest("google_oauth_token_not_found");
   if (!token[0].accessToken) throw badRequest("google_oauth_token_expired");
 
-  const accessToken = token[0].accessToken;
+  const accessToken = readIntegrationToken(token[0].accessToken, input.secretsEncryptionKey);
   const propertyId = input.propertyId.startsWith("properties/") ? input.propertyId : `properties/${input.propertyId}`;
 
   try {
@@ -60,13 +65,14 @@ export async function fetchGa4Data(database: typeof db, input: Ga4FetchInput): P
 
     if (!response.ok) {
       if (response.status === 401 && token[0].refreshToken) {
-        const refreshed = await refreshGoogleToken(token[0].refreshToken);
+        const refreshed = await refreshGoogleToken(readIntegrationToken(token[0].refreshToken, input.secretsEncryptionKey));
         if (refreshed.accessToken) {
           await database
             .update(oauthTokens)
-            .set({ accessToken: refreshed.accessToken, expiresAt: refreshed.expiresAt ? new Date(refreshed.expiresAt) : undefined, updatedAt: new Date() })
+            .set({ accessToken: encryptSecret(refreshed.accessToken, input.secretsEncryptionKey)!, expiresAt: refreshed.expiresAt ? new Date(refreshed.expiresAt) : undefined, updatedAt: new Date() })
             .where(eq(oauthTokens.id, token[0].id));
 
+          await assertIntegrationUse(database, input.workspaceId, input.connectorConfigId, "analytics.read");
           const retryResponse = await fetch(
             `https://analyticsdata.googleapis.com/v1beta/${propertyId}:runReport`,
             {

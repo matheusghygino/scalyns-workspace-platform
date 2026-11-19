@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
-import { activities, activityTagLinks, activityTags, activityTypes, contacts, leads, organizations, users, workspaceMemberships, type db } from "@scalyns/db";
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
+import { activities, activityTagLinks, activityTags, activityTypes, calendarConnections, calendarEventLinks, contacts, leads, organizations, pipelines, users, workspaceMemberships, type db } from "@scalyns/db";
+import { activityVisibilityWhere, assertActivityAction, visibleActivityLeadWhere, type ActivityAccess } from "../../shared/rbac/activity-scope.js";
 
 export interface ActivityFilters {
   contactId?: string;
@@ -17,25 +18,30 @@ export interface ActivityFilters {
   type?: string;
 }
 
-export async function findActivities(database: typeof db, input: { filters: ActivityFilters; membershipIds: string[] | null; workspaceId: string }) {
-  const rows = await activityBaseQuery(database)
-    .where(and(...activityConditions(input.workspaceId, input.membershipIds, input.filters)))
+export async function findActivities(database: typeof db, input: { filters: ActivityFilters; access: ActivityAccess; workspaceId: string; remindersOnly?: boolean }) {
+  const conditions = activityConditions(input.access, input.filters);
+  if (input.remindersOnly) conditions.push(eq(activities.ownerMembershipId, input.access.membershipId), eq(activities.status, "pending"), eq(activities.reminderChannel, "local"),
+    sql`coalesce(${activities.startAt}, ${activities.dueAt}) between now() - interval '2 minutes' and now() + interval '29 days'`);
+  const rows = await activityBaseQuery(database, input.access)
+    .where(and(...conditions))
     .orderBy(asc(sql`case when ${activities.dueAt} is null then 1 else 0 end`), asc(activities.dueAt), desc(activities.updatedAt))
     .limit(input.filters.limit)
     .offset(input.filters.offset);
-  return enrichActivityRows(database, rows);
+  const [total] = await database.select({ value: count() }).from(activities).where(and(...conditions));
+  return { activities: await enrichActivityRows(database, rows, input.access), pagination: { limit: input.filters.limit, offset: input.filters.offset, total: total?.value ?? 0, hasMore: input.filters.offset + rows.length < (total?.value ?? 0) } };
 }
 
-export async function findCalendarActivities(database: typeof db, input: { filters: ActivityFilters & { end: string; start: string }; membershipIds: string[] | null; workspaceId: string }) {
-  const conditions = activityConditions(input.workspaceId, input.membershipIds, input.filters);
-  conditions.push(gte(activities.dueAt, new Date(input.filters.start)), lte(activities.dueAt, new Date(input.filters.end)));
-  const rows = await activityBaseQuery(database).where(and(...conditions)).orderBy(asc(activities.dueAt)).limit(1000);
-  return enrichActivityRows(database, rows);
+export async function findCalendarActivities(database: typeof db, input: { filters: ActivityFilters & { end: string; start: string }; access: ActivityAccess; workspaceId: string }) {
+  const conditions = activityConditions(input.access, input.filters);
+  conditions.push(or(and(lt(activities.startAt, new Date(input.filters.end)), gte(activities.endAt, new Date(input.filters.start))), and(isNull(activities.startAt), gte(activities.dueAt, new Date(input.filters.start)), lt(activities.dueAt, new Date(input.filters.end))))!);
+  const rows = await activityBaseQuery(database, input.access).where(and(...conditions)).orderBy(asc(activities.startAt), asc(activities.dueAt), asc(activities.id)).limit(input.filters.limit).offset(input.filters.offset);
+  const [total] = await database.select({ value: count() }).from(activities).where(and(...conditions));
+  return { activities: await enrichActivityRows(database, rows, input.access), pagination: { limit: input.filters.limit, offset: input.filters.offset, total: total?.value ?? 0, hasMore: input.filters.offset + rows.length < (total?.value ?? 0) } };
 }
 
-export async function findActivityById(database: typeof db, input: { activityId: string; membershipIds: string[] | null; workspaceId: string }) {
-  const rows = await activityBaseQuery(database).where(and(eq(activities.id, input.activityId), ...activityConditions(input.workspaceId, input.membershipIds, { limit: 1, offset: 0 }))).limit(1);
-  const enriched = await enrichActivityRows(database, rows);
+export async function findActivityById(database: typeof db, input: { activityId: string; access: ActivityAccess; workspaceId: string }) {
+  const rows = await activityBaseQuery(database, input.access).where(and(eq(activities.id, input.activityId), activityVisibilityWhere(input.access))).limit(1);
+  const enriched = await enrichActivityRows(database, rows, input.access);
   return enriched[0] ?? null;
 }
 
@@ -46,7 +52,7 @@ export async function insertActivity(database: typeof db, values: typeof activit
 }
 
 export async function updateActivityRecord(database: typeof db, workspaceId: string, activityId: string, values: Partial<typeof activities.$inferInsert>) {
-  const [activity] = await database.update(activities).set({ ...values, updatedAt: new Date() }).where(and(eq(activities.id, activityId), eq(activities.workspaceId, workspaceId), isNull(activities.archivedAt))).returning();
+  const [activity] = await database.update(activities).set({ ...values, version: sql`${activities.version} + 1`, updatedAt: new Date() }).where(and(eq(activities.id, activityId), eq(activities.workspaceId, workspaceId), isNull(activities.archivedAt))).returning();
   return activity ?? null;
 }
 
@@ -101,7 +107,7 @@ export async function existsInWorkspace(database: typeof db, table: "contact" | 
   return Boolean((await database.select({ id: workspaceMemberships.id }).from(workspaceMemberships).where(and(eq(workspaceMemberships.id, id), eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.status, "active"))).limit(1))[0]);
 }
 
-function activityBaseQuery(database: typeof db) {
+function activityBaseQuery(database: typeof db, access: ActivityAccess) {
   return database
     .select({
       activity: activities,
@@ -111,18 +117,18 @@ function activityBaseQuery(database: typeof db) {
       owner: { email: users.email, id: users.id, name: users.name },
     })
     .from(activities)
-    .leftJoin(contacts, eq(activities.contactId, contacts.id))
-    .leftJoin(organizations, eq(activities.organizationId, organizations.id))
-    .leftJoin(leads, eq(activities.leadId, leads.id))
-    .leftJoin(workspaceMemberships, eq(activities.ownerMembershipId, workspaceMemberships.id))
+    .leftJoin(contacts, and(eq(activities.contactId, contacts.id), eq(contacts.workspaceId, activities.workspaceId), isNull(contacts.archivedAt)))
+    .leftJoin(organizations, and(eq(activities.organizationId, organizations.id), eq(organizations.workspaceId, activities.workspaceId), isNull(organizations.archivedAt)))
+    .leftJoin(leads, and(eq(activities.leadId, leads.id), eq(leads.workspaceId, activities.workspaceId)))
+    .leftJoin(pipelines, and(eq(pipelines.id, leads.pipelineId), eq(pipelines.workspaceId, activities.workspaceId), visibleActivityLeadWhere(access)))
+    .leftJoin(workspaceMemberships, and(eq(activities.ownerMembershipId, workspaceMemberships.id), eq(workspaceMemberships.workspaceId, activities.workspaceId)))
     .leftJoin(users, eq(workspaceMemberships.userId, users.id));
 }
 
-function activityConditions(workspaceId: string, membershipIds: string[] | null, filters: ActivityFilters) {
-  const conditions: SQL[] = [eq(activities.workspaceId, workspaceId)];
+function activityConditions(access: ActivityAccess, filters: ActivityFilters) {
+  const conditions: SQL[] = [activityVisibilityWhere(access)];
   if (filters.status === "archived") conditions.push(eq(activities.status, "archived"));
   else conditions.push(isNull(activities.archivedAt));
-  if (membershipIds) conditions.push(or(inArray(activities.ownerMembershipId, membershipIds), inArray(activities.createdByMembershipId, membershipIds))!);
   if (filters.search) conditions.push(or(ilike(activities.title, `%${filters.search}%`), ilike(activities.description, `%${filters.search}%`))!);
   if (filters.type) conditions.push(eq(activities.type, filters.type));
   if (filters.status) conditions.push(eq(activities.status, filters.status));
@@ -133,23 +139,32 @@ function activityConditions(workspaceId: string, membershipIds: string[] | null,
   if (filters.leadId) conditions.push(eq(activities.leadId, filters.leadId));
   if (filters.dueFrom) conditions.push(gte(activities.dueAt, new Date(filters.dueFrom)));
   if (filters.dueTo) conditions.push(lte(activities.dueAt, new Date(filters.dueTo)));
-  if (filters.overdue === "true") conditions.push(and(lt(activities.dueAt, new Date()), sql`${activities.status} <> 'completed'`, sql`${activities.status} <> 'archived'`)!);
+  if (filters.overdue === "true") conditions.push(and(lt(activities.dueAt, new Date()), eq(activities.status, "pending"))!);
   if (filters.overdue === "false") conditions.push(or(sql`${activities.dueAt} is null`, gte(activities.dueAt, new Date()), eq(activities.status, "completed"))!);
   return conditions;
 }
 
-async function enrichActivityRows(database: typeof db, rows: Awaited<ReturnType<ReturnType<typeof activityBaseQuery>["limit"]>>) {
+async function enrichActivityRows(database: typeof db, rows: Awaited<ReturnType<ReturnType<typeof activityBaseQuery>["limit"]>>, access: ActivityAccess) {
   const ids = rows.map((row) => row.activity.id);
   if (ids.length === 0) return [];
   const tagRows = await database.select({ activityId: activityTagLinks.activityId, tag: activityTags }).from(activityTagLinks).innerJoin(activityTags, eq(activityTagLinks.tagId, activityTags.id)).where(inArray(activityTagLinks.activityId, ids));
   const now = Date.now();
+  const links = await database.select({ activityId: calendarEventLinks.activityId, state: calendarEventLinks.state, version: calendarEventLinks.lastSyncedVersion, error: calendarEventLinks.lastErrorCode, connectionStatus: calendarConnections.status }).from(calendarEventLinks)
+    .innerJoin(calendarConnections, and(eq(calendarConnections.id, calendarEventLinks.connectionId), eq(calendarConnections.membershipId, access.membershipId), eq(calendarConnections.workspaceId, access.workspaceId), eq(calendarConnections.calendarId, calendarEventLinks.calendarId)))
+    .where(inArray(calendarEventLinks.activityId, ids));
+  const can = (ownerMembershipId: string, action: "update" | "complete" | "delete" | "assign") => { try { assertActivityAction(access, { ownerMembershipId }, action); return true; } catch { return false; } };
   return rows.map((row) => ({
     ...row.activity,
     contact: row.contact?.id ? row.contact : null,
-    isOverdue: row.activity.status !== "completed" && row.activity.status !== "archived" && row.activity.dueAt ? row.activity.dueAt.getTime() < now : false,
+    isOverdue: row.activity.status === "pending" && row.activity.dueAt ? row.activity.dueAt.getTime() < now : false,
     lead: row.lead?.id ? row.lead : null,
     organization: row.organization?.id ? row.organization : null,
     owner: row.owner?.id ? row.owner : null,
     tags: tagRows.filter((tag) => tag.activityId === row.activity.id).map((tag) => tag.tag),
+    canEdit: can(row.activity.ownerMembershipId, "update") && !row.activity.archivedAt,
+    canComplete: can(row.activity.ownerMembershipId, "complete") && !row.activity.archivedAt,
+    canArchive: can(row.activity.ownerMembershipId, "delete") && !row.activity.archivedAt,
+    canAssign: can(row.activity.ownerMembershipId, "assign") && !row.activity.archivedAt,
+    calendarSync: links.find((link) => link.activityId === row.activity.id) ?? null,
   }));
 }

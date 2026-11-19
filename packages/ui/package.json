@@ -13,6 +13,7 @@
     "clean": "rimraf dist .turbo"
   },
   "dependencies": {
+    "@scalyns/api-contracts": "workspace:*",
     "@scalyns/design-tokens": "workspace:*"
   },
   "peerDependencies": {

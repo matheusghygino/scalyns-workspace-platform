@@ -26,9 +26,34 @@ docs/apps/crm/           -> CRM-specific docs
 - CSV import/export for contacts and leads.
 - Activities/tasks with calendar/list views.
 - Email accounts, inbox, messages, templates and campaigns.
+- Email Marketing workspace with overview dashboard (real KPIs/series), campaign table with actions,
+  guided creation wizard (audience → content → configuration → review), block-based visual email editor
+  (plus HTML/plain-text modes), template gallery with a Scalyns library, per-campaign reports
+  (recipients, links, timeline) and sender/domain/tracking/suppression settings. Scheduled campaigns and
+  the delivery queue are processed by the worker (`/internal/jobs/email-queue`).
+- SMS Marketing workspace with the same structure: overview dashboard (delivery, click and reply KPIs),
+  campaign table with status actions, guided wizard (audience → message → review), SMS template gallery
+  with a bilingual Scalyns library, per-campaign report with recipient timelines, and settings with Quo
+  senders, per-segment limits and opt-out/suppression management. Scheduled SMS campaigns and the queue
+  are processed by the worker (`/internal/jobs/sms-queue`); STOP/SAIR replies are recorded as opt-outs
+  when campaign replies are synced.
 - Dashboard and analytics widgets.
+- Dashboards workspace with shared and personal dashboards, templates, edit mode (add/resize/reorder
+  widgets), real sales/operations KPIs, verifiable attention points, data drill-down and structured PDF
+  and Excel reports generated server-side. Metrics use closing dates for won/lost, group monetary values
+  by currency and respect lead/activity access scopes.
 - Automations with a visual builder and initial synchronous executor.
+- Automations workspace with a guided editor (stage-change trigger → move lead / send email),
+  recipe templates, run history, status filters and a built-in guide. Only the stage-change trigger and
+  the move-lead/send-email actions are executed by the current engine; conditions, waits, webhooks and
+  other triggers are presented as coming soon.
+- In-app guides (Automações, Email Marketing, SMS Marketing and Integrações) available from the page
+  headers with step-by-step instructions, best practices and current limitations.
 - Connectors with registry/config UI, OAuth initiation and sync hooks.
+- App Marketplace integrations area: catalog with search, categories, featured cards and per-integration
+  detail pages (overview, how-it-works, setup, help with step-by-step tutorials), plus a "My integrations"
+  view with connection management. Catalog metadata lives in `apps/crm-web/src/pages/integrations/catalog.ts`
+  and is driven by the API connector registry — only implemented capabilities are presented.
 - Settings for users, roles, teams, visibility, pipelines and custom fields.
 
 ## Architecture Summary
@@ -42,6 +67,7 @@ docs/apps/crm/           -> CRM-specific docs
 
 ## Important Docs
 
+- Functional knowledge base for LLMs (Portuguese): [Scalyns CRM — Base de conhecimento](scalyns-crm-base-de-conhecimento-llm.md)
 - Current implementation: `docs/product/05-current-crm-implementation.md`
 - Product history and roadmap: `docs/product/crm-history-and-roadmap.md`
 - Automation MVP notes: `docs/product/06-automation-mvp-plan.md`

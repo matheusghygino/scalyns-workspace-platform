@@ -1,5 +1,11 @@
 import { displayName, fetchJson, parseTag, t } from "@scalyns/sdk";
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { AttachmentPanel } from "../components/attachment-panel";
+import { CRM_NAVIGATION_EVENT, openCrmRecord } from "../navigation-events";
+import { AiLeadPanel } from "./ai/ai-lead-panel";
+import { LeadServiceHistory } from "./lead-service-history";
+
+interface LinkedActivity { dueAt?: string | null; id: string; leadId?: string | null; status: string; title: string; type: string }
 
 interface ContactSummary { email?: string | null; firstName?: string | null; fullName?: string | null; id: string; lastName?: string | null; phone?: string | null }
 interface ContactRecord { firstName?: string | null; fullName?: string | null; id?: string; lastName?: string | null; organizationId?: string | null; primaryEmail?: string | null; primaryPhone?: string | null }
@@ -9,13 +15,17 @@ interface PhoneRow { isPrimary?: boolean; label?: string | null; phone: string }
 interface StageRecord { color?: string | null; id: string; isProtected?: boolean; key: string; name: string; order: number; probability?: number | null; type: string }
 interface FieldDefinition { dataType: string; description?: string | null; id: string; isRequired?: boolean; isSystem?: boolean; key: string; label: string; options?: unknown; order?: number; visibilityRules?: Record<string, unknown> }
 interface PipelineTagOption { color: string; id: string; name: string; tag: string }
+interface LeadSourceOption { id: string; name: string }
+interface LeadNote { body: string; createdAt?: string; id: string; updatedAt?: string }
 interface LeadDetail {
+  scheduledAt?: string | null; scheduledSource?: string | null; firstServiceAt?: string | null; lastServiceAt?: string | null; nextServiceAt?: string | null; completedServiceCount?: number; recordKind?: string; originOpportunityId?: string | null;
   closedAt?: string | null; createdAt?: string; customFields?: Record<string, unknown>; description?: string | null; id: string;
   lostReason?: string | null; organization?: OrganizationSummary | null; organizationId?: string | null; ownerMembershipId?: string | null;
   pipelineId: string; primaryContact?: ContactSummary | null; primaryContactId?: string | null; source?: string | null; stageId: string;
   status: string; tags?: string[]; title: string; updatedAt?: string; valueAmount?: string | null; valueCurrency?: string;
   createdBy?: { name?: string | null; email?: string | null } | null;
   contactLinks?: Array<{ contactId: string; role: string }>; movements?: Array<{ id: string; fromStageId?: string | null; toStageId?: string | null; fromStatus?: string | null; toStatus?: string | null; movedAt: string }>;
+  notes?: LeadNote[];
 }
 
 interface Props {
@@ -24,6 +34,7 @@ interface Props {
   onArchive: (id: string) => void;
   onClose: () => void;
   onFieldCreated: () => Promise<void>;
+  onAiApplied?: () => Promise<void>;
   onMove: (stageId: string, lostReason?: string) => Promise<void>;
   onUpdate: (payload: Record<string, unknown>) => Promise<void>;
   stageMap: Record<string, StageRecord>;
@@ -39,6 +50,8 @@ export function LeadDetailModal(props: Props) {
   const [tags, setTags] = useState<string[]>(props.lead.tags ?? []);
   const [tagQuery, setTagQuery] = useState("");
   const [tagSuggestions, setTagSuggestions] = useState<PipelineTagOption[]>([]);
+  const [sourceOptions, setSourceOptions] = useState<LeadSourceOption[]>([]);
+  const [editingSource, setEditingSource] = useState<LeadSourceOption | null>(null);
   const [tagListOpen, setTagListOpen] = useState(false);
   const [editingTag, setEditingTag] = useState<PipelineTagOption | null>(null);
   const [tagColor, setTagColor] = useState("#3b82f6");
@@ -46,7 +59,11 @@ export function LeadDetailModal(props: Props) {
   const [savingTags, setSavingTags] = useState(false);
   const [managingFields, setManagingFields] = useState(false);
   const [savingLeadFields, setSavingLeadFields] = useState(false);
-  const [leadDraft, setLeadDraft] = useState({ description: props.lead.description ?? "", source: props.lead.source ?? "", valueAmount: props.lead.valueAmount ?? "", valueCurrency: props.lead.valueCurrency ?? "BRL" });
+  const [notes, setNotes] = useState<LeadNote[]>(props.lead.notes ?? []);
+  const [linkedActivities, setLinkedActivities] = useState<LinkedActivity[]>([]);
+  const [savingNote, setSavingNote] = useState(false);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [leadDraft, setLeadDraft] = useState({ description: props.lead.description ?? "", source: props.lead.source ?? "", valueAmount: props.lead.valueAmount ?? "", valueCurrency: props.lead.valueCurrency ?? "BRL", scheduledAt: localSchedule(props.lead.scheduledAt) });
   const [customDraft, setCustomDraft] = useState<Record<string, unknown>>(props.lead.customFields ?? {});
   const [creatingField, setCreatingField] = useState(false);
   const [fieldDraft, setFieldDraft] = useState({ dataType: "text", label: "", options: "", stageIds: [] as string[], visibility: "current" });
@@ -58,9 +75,81 @@ export function LeadDetailModal(props: Props) {
 
   useEffect(() => {
     setTags(lead.tags ?? []);
-    setLeadDraft({ description: lead.description ?? "", source: lead.source ?? "", valueAmount: lead.valueAmount ?? "", valueCurrency: lead.valueCurrency ?? "BRL" });
+    setLeadDraft({ description: lead.description ?? "", source: lead.source ?? "", valueAmount: lead.valueAmount ?? "", valueCurrency: lead.valueCurrency ?? "BRL", scheduledAt: localSchedule(lead.scheduledAt) });
     setCustomDraft(lead.customFields ?? {});
+    setNotes(lead.notes ?? []);
   }, [lead.id, lead.tags]);
+
+  useEffect(() => {
+    let active = true;
+    setLinkedActivities([]);
+    void fetchJson(`/leads/${lead.id}/activities`, { workspaceId: props.workspaceId }).then(async (response) => {
+      if (!active || !response.ok) return;
+      const payload = await response.json() as { activities?: LinkedActivity[] };
+      if (active) setLinkedActivities(payload.activities ?? []);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [lead.id, props.workspaceId]);
+
+  function openCreateActivity() {
+    const url = new URL(window.location.href);
+    url.searchParams.set("page", "activities");
+    url.searchParams.set("leadId", lead.id);
+    url.searchParams.set("createActivity", "1");
+    window.history.pushState(null, "", url);
+    window.dispatchEvent(new CustomEvent(CRM_NAVIGATION_EVENT, { detail: { href: url.href } }));
+  }
+
+  useEffect(() => {
+    let active = true;
+    void loadSources().then((sources) => { if (active && sources) setSourceOptions(sources); });
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.workspaceId]);
+
+  async function loadSources(): Promise<LeadSourceOption[] | null> {
+    const response = await fetchJson("/leads/sources", { workspaceId: props.workspaceId }).catch(() => null);
+    if (!response?.ok) return null;
+    return (await response.json()).sources ?? [];
+  }
+
+  function mergeSourceOption(current: LeadSourceOption[], source: LeadSourceOption) {
+    const without = current.filter((item) => item.id !== source.id && item.name.toLowerCase() !== source.name.toLowerCase());
+    return [...without, source].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async function createSource(raw: string): Promise<LeadSourceOption | null> {
+    const name = raw.trim();
+    if (!name) return null;
+    const response = await fetchJson("/leads/sources", { body: { name }, csrf: true, method: "POST", workspaceId: props.workspaceId });
+    if (!response.ok) return null;
+    const created = (await response.json()).source as LeadSourceOption;
+    setSourceOptions((current) => mergeSourceOption(current, created));
+    return created;
+  }
+
+  async function createAndSelectSource(raw: string) {
+    const created = await createSource(raw);
+    if (created) setLeadDraft((draft) => ({ ...draft, source: created.name }));
+  }
+
+  async function saveSourceEdit(option: LeadSourceOption, name: string) {
+    const clean = name.trim();
+    if (!clean) return;
+    const response = await fetchJson(`/leads/sources/${option.id}`, { body: { name: clean }, csrf: true, method: "PATCH", workspaceId: props.workspaceId });
+    if (!response.ok) return;
+    const updated = (await response.json()).source as LeadSourceOption;
+    setSourceOptions((current) => mergeSourceOption(current.filter((item) => item.id !== option.id), updated));
+    setLeadDraft((draft) => ({ ...draft, source: draft.source === option.name ? updated.name : draft.source }));
+    setEditingSource(null);
+  }
+
+  async function deleteSource(option: LeadSourceOption) {
+    if (!confirm(`${t("lead.source_confirm_delete")} "${option.name}"?`)) return;
+    const response = await fetchJson(`/leads/sources/${option.id}`, { csrf: true, method: "DELETE", workspaceId: props.workspaceId });
+    if (!response.ok) return;
+    setSourceOptions((current) => current.filter((item) => item.id !== option.id));
+  }
 
   useEffect(() => {
     if (!tagListOpen && !tagQuery.trim()) { setTagSuggestions([]); return; }
@@ -168,7 +257,11 @@ export function LeadDetailModal(props: Props) {
 
   async function saveLeadFields() {
     setSavingLeadFields(true);
-    await props.onUpdate({ customFields: customDraft, description: leadDraft.description.trim() || undefined, source: leadDraft.source.trim() || undefined, valueAmount: leadDraft.valueAmount.trim() || undefined, valueCurrency: leadDraft.valueCurrency });
+    const savedSource = leadDraft.source.trim();
+    if (savedSource && !sourceOptions.some((item) => item.name.toLowerCase() === savedSource.toLowerCase())) {
+      await createSource(savedSource);
+    }
+    await props.onUpdate({ customFields: customDraft, description: leadDraft.description.trim() || undefined, source: savedSource || undefined, valueAmount: leadDraft.valueAmount.trim() || undefined, valueCurrency: leadDraft.valueCurrency, ...(lead.scheduledSource !== "jobber" ? { scheduledAt: leadDraft.scheduledAt ? new Date(leadDraft.scheduledAt).toISOString() : null } : {}) });
     setSavingLeadFields(false);
   }
 
@@ -214,22 +307,56 @@ export function LeadDetailModal(props: Props) {
     await props.onFieldCreated();
   }
 
+  async function addNote(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const body = String(form.get("body") ?? "").trim();
+    if (!body) return;
+    setSavingNote(true);
+    const response = await fetchJson(`/leads/${lead.id}/notes`, { body: { body }, csrf: true, method: "POST", workspaceId: props.workspaceId });
+    setSavingNote(false);
+    if (!response.ok) return;
+    const payload = await response.json();
+    setNotes([payload.note, ...notes]);
+    event.currentTarget.reset();
+  }
+
+  async function saveNote(note: LeadNote, body: string) {
+    const clean = body.trim();
+    if (!clean) return;
+    setSavingNote(true);
+    const response = await fetchJson(`/lead-notes/${note.id}`, { body: { body: clean }, csrf: true, method: "PATCH", workspaceId: props.workspaceId });
+    setSavingNote(false);
+    if (!response.ok) return;
+    const payload = await response.json();
+    setNotes(notes.map((item) => item.id === note.id ? payload.note : item));
+    setEditingNoteId(null);
+  }
+
+  async function deleteNote(note: LeadNote) {
+    if (!confirm(t("lead.note_confirm_delete"))) return;
+    const previous = notes;
+    setNotes(notes.filter((item) => item.id !== note.id));
+    const response = await fetchJson(`/lead-notes/${note.id}`, { csrf: true, method: "DELETE", workspaceId: props.workspaceId });
+    if (!response.ok) setNotes(previous);
+  }
+
   return (
     <div ref={overlayRef} className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40" onClick={handleOverlayClick}>
-      <div className="flex h-[90vh] w-[92vw] overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="flex h-[90vh] w-[92vw] overflow-hidden rounded-2xl bg-surface-panel shadow-2xl">
         {/* Left column - Contact/Org */}
-        <div className="flex w-80 shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-slate-50">
-          <div className="sticky top-0 border-b bg-white px-5 py-4">
+        <div className="flex w-80 shrink-0 flex-col overflow-y-auto border-r border-surface-border bg-surface-canvas">
+          <div className="sticky top-0 border-b bg-surface-panel px-5 py-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">{t("lead.primary_contact")}</h2>
-              <button className="rounded-lg border px-3 py-1 text-xs text-slate-600 hover:bg-slate-50" type="button" onClick={props.onClose}>ESC</button>
+              <h2 className="text-sm font-semibold text-text-primary">{t("lead.primary_contact")}</h2>
+              <button className="rounded-lg border px-3 py-1 text-xs text-text-muted hover:bg-surface-canvas" type="button" onClick={props.onClose}>ESC</button>
             </div>
           </div>
           <div className="flex-1 space-y-4 p-5">
             {primaryContact ? (
               <ContactCard contact={primaryContact} detail={contactDetail} workspaceId={props.workspaceId} onUpdated={setContactDetail} />
             ) : lead.primaryContactId ? (
-              <p className="text-sm text-slate-500">{t("common.loading")}</p>
+              <p className="text-sm text-text-muted">{t("common.loading")}</p>
             ) : (
               <EmptyContactCard workspaceId={props.workspaceId} onCreated={async (detail) => { setContactDetail(detail); const id = detail.contact?.id; if (id) await props.onUpdate({ contactLinks: [{ contactId: id, role: "primary" }], primaryContactId: id }); }} />
             )}
@@ -237,7 +364,7 @@ export function LeadDetailModal(props: Props) {
             {linkedOrganization ? (
               <OrgCard detail={orgDetail} expanded={orgExpanded} org={linkedOrganization} workspaceId={props.workspaceId} onToggle={() => setOrgExpanded(!orgExpanded)} onUpdated={setOrgDetail} />
             ) : linkedOrganizationId ? (
-              <p className="text-sm text-slate-500">{t("common.loading")}</p>
+              <p className="text-sm text-text-muted">{t("common.loading")}</p>
             ) : (
               <EmptyOrgCard workspaceId={props.workspaceId} onCreated={async (organization) => { setOrgDetail(organization); if (organization.id) await props.onUpdate({ organizationId: organization.id }); }} />
             )}
@@ -245,7 +372,7 @@ export function LeadDetailModal(props: Props) {
             {/* Quick actions */}
             {(primaryContact || linkedOrganization) ? (
               <section>
-                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Quick Actions</h4>
+                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">Quick Actions</h4>
                 <div className="flex flex-wrap gap-2">
                   {primaryContactPhone(primaryContact, contactDetail) ? (
                     <>
@@ -273,14 +400,14 @@ export function LeadDetailModal(props: Props) {
         {/* Center column - Main content */}
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           {/* Header */}
-          <div className="sticky top-0 z-10 border-b bg-white px-8 py-5">
+          <div className="sticky top-0 z-10 border-b bg-surface-panel px-8 py-5">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-3">
-                  <h1 className="truncate text-xl font-semibold text-slate-900">{lead.title}</h1>
+                  <h1 className="truncate text-xl font-semibold text-text-primary">{lead.title}</h1>
                   <StatusBadge status={lead.status} />
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-500">
+                <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-text-muted">
                   {lead.organization?.name ? <span>{lead.organization.name}</span> : null}
                   <span>{currentStage?.name ?? "-"}</span>
                   {lead.valueAmount ? <span className="font-semibold text-emerald-700">{formatCurrency(lead)}</span> : null}
@@ -294,60 +421,80 @@ export function LeadDetailModal(props: Props) {
           </div>
 
           <div className="flex-1 space-y-6 p-8">
-            <section className="rounded-xl border border-slate-200 bg-white p-4">
+            <section className="rounded-xl border border-surface-border bg-surface-panel p-4">
               <div className="mb-4 flex items-center justify-between gap-3">
-                <div><h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Lead fields</h3><p className="mt-1 text-xs text-slate-500">Fill these fields as the card moves through the pipeline.</p></div>
-                <button className="rounded border px-3 py-1 text-xs text-slate-600" type="button" onClick={() => setManagingFields(true)}>Edit fields</button>
+                <div><h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">Lead fields</h3><p className="mt-1 text-xs text-text-muted">Fill these fields as the card moves through the pipeline.</p></div>
+                <button className="rounded border px-3 py-1 text-xs text-text-muted" type="button" onClick={() => setManagingFields(true)}>Edit fields</button>
               </div>
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-3">
-                  <label className="block text-sm"><span className="font-medium text-slate-700">{t("common.value")}</span><input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" placeholder="0.00" type="number" value={leadDraft.valueAmount} onChange={(e) => setLeadDraft({ ...leadDraft, valueAmount: e.target.value })} /></label>
-                  <label className="block text-sm"><span className="font-medium text-slate-700">Currency</span><select className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" value={leadDraft.valueCurrency} onChange={(e) => setLeadDraft({ ...leadDraft, valueCurrency: e.target.value })}><option>BRL</option><option>USD</option><option>EUR</option></select></label>
+                  <label className="block text-sm"><span className="font-medium text-text-primary">{t("common.value")}</span><input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" placeholder="0.00" type="number" value={leadDraft.valueAmount} onChange={(e) => setLeadDraft({ ...leadDraft, valueAmount: e.target.value })} /></label>
+                  <label className="block text-sm"><span className="font-medium text-text-primary">Currency</span><select className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" value={leadDraft.valueCurrency} onChange={(e) => setLeadDraft({ ...leadDraft, valueCurrency: e.target.value })}><option>BRL</option><option>USD</option><option>EUR</option></select></label>
                 </div>
-                <label className="block text-sm"><span className="font-medium text-slate-700">{t("common.source")}</span><input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" placeholder="Website, referral..." value={leadDraft.source} onChange={(e) => setLeadDraft({ ...leadDraft, source: e.target.value })} /></label>
-                <label className="block text-sm"><span className="font-medium text-slate-700">{t("common.description")}</span><textarea className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2 text-sm" rows={4} value={leadDraft.description} onChange={(e) => setLeadDraft({ ...leadDraft, description: e.target.value })} /></label>
-                <LeadCustomFieldsEditor fields={visibleFields} values={customDraft} onChange={setCustomDraft} />
-                <button className="rounded bg-slate-900 px-4 py-2 text-sm text-white disabled:opacity-50" disabled={savingLeadFields} type="button" onClick={() => void saveLeadFields()}>{savingLeadFields ? t("common.saving") : t("common.save")}</button>
+                <label className="block text-sm"><span className="font-medium">Scheduled</span><input aria-label="Scheduled" className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" type="datetime-local" readOnly={lead.scheduledSource === "jobber"} value={leadDraft.scheduledAt} onChange={(event) => setLeadDraft({ ...leadDraft, scheduledAt: event.target.value })} /><span className="mt-1 block text-xs text-text-muted">{lead.scheduledSource === "jobber" ? "Data do serviço atualizada pelo Jobber." : "Data e hora previstas do serviço, no fuso do navegador."}</span></label>
+                <SourceField options={sourceOptions} value={leadDraft.source} onChange={(source) => setLeadDraft({ ...leadDraft, source })} onCreate={(raw) => void createAndSelectSource(raw)} onDelete={(option) => void deleteSource(option)} onEdit={setEditingSource} />
+                <label className="block text-sm"><span className="font-medium text-text-primary">{t("common.description")}</span><textarea className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2 text-sm" rows={4} value={leadDraft.description} onChange={(e) => setLeadDraft({ ...leadDraft, description: e.target.value })} /></label>
+                <LeadCustomFieldsEditor fields={visibleFields.filter((field) => field.label.toLowerCase() !== "scheduled")} values={customDraft} onChange={setCustomDraft} />
+                <button className="rounded bg-action px-4 py-2 text-sm text-white disabled:opacity-50" disabled={savingLeadFields} type="button" onClick={() => void saveLeadFields()}>{savingLeadFields ? t("common.saving") : t("common.save")}</button>
               </div>
             </section>
 
             {/* Tags */}
+            <LeadServiceHistory lead={lead} workspaceId={props.workspaceId} onChanged={props.onAiApplied} />
             <section>
-              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t("common.tags")}</h3>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">{t("common.tags")}</h3>
               <EditableTags tags={tags} suggestions={tagSuggestions} query={tagQuery} color={tagColor} colors={presetColors} listOpen={tagListOpen} saving={savingTags} showColorPicker={showTagColorPicker} onQueryFocus={() => setTagListOpen(true)} onQueryBlur={() => setTimeout(() => setTagListOpen(false), 120)} onQueryChange={setTagQuery} onColorChange={setTagColor} onToggleColorPicker={() => setShowTagColorPicker(!showTagColorPicker)} onAdd={(raw, color) => addTag(raw, color)} onCreate={(raw, color) => void createAndAddTag(raw, color)} onEditTag={(tag) => setEditingTag(tag)} onDeleteTag={(tag) => void deletePipelineTag(tag)} onRemove={(tag) => { const next = tags.filter((item) => item !== tag); setTags(next); void saveTags(next); }} onSave={() => void saveTags()} />
             </section>
             {editingTag ? <TagEditModal colors={presetColors} tag={editingTag} onClose={() => setEditingTag(null)} onSave={(input) => void savePipelineTagEdit(editingTag, input)} /> : null}
+            {editingSource ? <SourceEditModal source={editingSource} onClose={() => setEditingSource(null)} onSave={(name) => void saveSourceEdit(editingSource, name)} /> : null}
 
             {/* Timeline */}
             {lead.movements && lead.movements.length > 0 ? (
               <section className="border-t border-gray-500 pt-6">
-                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500">{t("lead.movement_history")}</h3>
+                <h3 className="mb-3 text-xs font-semibold uppercase tracking-wide text-text-muted">{t("lead.movement_history")}</h3>
                 <div className="relative ml-2 space-y-0">
-                  <div className="absolute bottom-0 left-[7px] top-0 w-0.5 bg-slate-200" />
+                  <div className="absolute bottom-0 left-[7px] top-0 w-0.5 bg-surface-panel-muted" />
                   {lead.movements.slice(0, 30).map((m, i) => (
                     <div className="relative flex gap-4 pb-4" key={m.id}>
-                      <div className={`relative z-10 mt-1.5 h-3.5 w-3.5 shrink-0 rounded-full border-2 ${i === 0 ? "border-blue-500 bg-blue-100" : "border-slate-300 bg-white"}`} />
+                      <div className={`relative z-10 mt-1.5 h-3.5 w-3.5 shrink-0 rounded-full border-2 ${i === 0 ? "border-blue-500 bg-blue-100" : "border-surface-border-strong bg-surface-panel"}`} />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 text-sm">
-                          <span className="font-medium text-slate-700">{props.stageMap[m.fromStageId ?? ""]?.name ?? "-"}</span>
-                          <span className="text-slate-400">→</span>
-                          <span className="font-medium text-slate-700">{props.stageMap[m.toStageId ?? ""]?.name ?? "-"}</span>
+                          <span className="font-medium text-text-primary">{props.stageMap[m.fromStageId ?? ""]?.name ?? "-"}</span>
+                          <span className="text-text-subtle">→</span>
+                          <span className="font-medium text-text-primary">{props.stageMap[m.toStageId ?? ""]?.name ?? "-"}</span>
                         </div>
-                        <p className="text-xs text-slate-400">{new Date(m.movedAt).toLocaleString()}</p>
+                        <p className="text-xs text-text-subtle">{new Date(m.movedAt).toLocaleString()}</p>
                       </div>
                     </div>
                   ))}
                 </div>
               </section>
             ) : null}
+            <section className="border-t border-surface-border pt-5">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">{t("lead.activities")}</h3>
+                <button className="rounded border px-3 py-1 text-xs text-blue-700" type="button" onClick={openCreateActivity}>+ {t("activities.new")}</button>
+              </div>
+              {linkedActivities.length ? <div className="space-y-2">{linkedActivities.map((activity) => <div className="flex items-center justify-between gap-3 rounded-xl border border-surface-border bg-surface-panel px-3 py-2" key={activity.id}>
+                <button className="min-w-0 flex-1 text-left" type="button" onClick={() => openCrmRecord("activity", activity.id, props.workspaceId)}>
+                  <span className="block truncate text-sm font-medium text-text-primary">{activity.title}</span>
+                  <span className="text-xs text-text-muted">{t(`activities.type_${activity.type}`)} · {t(`activities.status_${activity.status}`)}{activity.dueAt ? ` · ${new Date(activity.dueAt).toLocaleString()}` : ""}</span>
+                </button>
+              </div>)}</div> : <p className="rounded-lg border border-dashed border-surface-border p-4 text-sm text-text-muted">{t("lead.no_activities")}</p>}
+            </section>
+            <section className="mt-6">
+              <AttachmentPanel entityId={lead.id} entityType="lead" workspaceId={props.workspaceId} />
+            </section>
+            <LeadNotesPanel editingNoteId={editingNoteId} notes={notes} saving={savingNote} onAdd={addNote} onCancelEdit={() => setEditingNoteId(null)} onDelete={(note) => void deleteNote(note)} onEdit={setEditingNoteId} onSave={(note, body) => void saveNote(note, body)} />
+            <AiLeadPanel workspaceId={props.workspaceId} leadId={lead.id} onApplied={props.onAiApplied} />
           </div>
           {managingFields ? <FieldSetupModal creating={creatingField} draft={fieldDraft} fieldEdits={fieldEdits} fields={props.fields.filter((field) => !field.isSystem)} stages={sortedStages} onCancelCreate={() => setCreatingField(false)} onClose={() => setManagingFields(false)} onCreate={() => void createCustomField()} onDelete={(field) => void deleteFieldDefinition(field)} onDraftChange={(patch) => setFieldDraft({ ...fieldDraft, ...patch })} onEditChange={updateFieldDraft} onSaveEdit={(field) => void saveFieldDefinition(field)} onStartCreate={() => setCreatingField(true)} /> : null}
         </div>
 
         {/* Right column - Pipeline stages */}
-        <div className="flex w-80 shrink-0 flex-col overflow-y-auto border-l border-slate-200 bg-slate-50">
-          <div className="sticky top-0 border-b bg-white px-5 py-4">
-            <h2 className="text-sm font-semibold text-slate-900">Pipeline</h2>
+        <div className="flex w-80 shrink-0 flex-col overflow-y-auto border-l border-surface-border bg-surface-canvas">
+          <div className="sticky top-0 border-b bg-surface-panel px-5 py-4">
+            <h2 className="text-sm font-semibold text-text-primary">Pipeline</h2>
           </div>
           <div className="flex-1 space-y-3 p-5">
             {/* Current stage */}
@@ -355,12 +502,12 @@ export function LeadDetailModal(props: Props) {
               <div className="text-xs font-medium uppercase tracking-wide text-blue-600">{t("common.stage")}</div>
               <div className="mt-1 flex items-center gap-2">
                 <div className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: currentStage?.color ?? "#94a3b8" }} />
-                <span className="text-sm font-semibold text-slate-900">{currentStage?.name ?? "-"}</span>
+                <span className="text-sm font-semibold text-text-primary">{currentStage?.name ?? "-"}</span>
               </div>
-              {currentStage?.probability != null ? <div className="mt-1 text-xs text-slate-500">{currentStage.probability}% probability</div> : null}
+              {currentStage?.probability != null ? <div className="mt-1 text-xs text-text-muted">{currentStage.probability}% probability</div> : null}
               <div className="mt-3 flex gap-2">
                 {prevStage ? (
-                  <button className="flex-1 rounded-lg border bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-30" disabled={prevStage.isProtected} type="button" onClick={() => void handleMove(prevStage.id)}>
+                  <button className="flex-1 rounded-lg border bg-surface-panel px-3 py-1.5 text-xs font-medium text-text-primary hover:bg-surface-canvas disabled:opacity-30" disabled={prevStage.isProtected} type="button" onClick={() => void handleMove(prevStage.id)}>
                     ← {prevStage.name}
                   </button>
                 ) : null}
@@ -374,13 +521,13 @@ export function LeadDetailModal(props: Props) {
 
             {/* All stages */}
             <div className="space-y-1">
-              <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">All Stages</h4>
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-text-muted">All Stages</h4>
               {sortedStages.map((stage) => {
                 const isCurrent = stage.id === lead.stageId;
                 return (
                   <button
                     key={stage.id}
-                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors ${isCurrent ? "bg-blue-100 font-semibold text-blue-800" : "hover:bg-slate-100 text-slate-700"}`}
+                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors ${isCurrent ? "bg-blue-100 font-semibold text-blue-800" : "hover:bg-surface-panel-muted text-text-primary"}`}
                     type="button"
                     onClick={() => { if (!isCurrent) void handleMove(stage.id); }}
                   >
@@ -421,18 +568,18 @@ function ContactCard(props: { contact: ContactSummary; detail: ContactDetail | n
     setEditing(false);
   }
   return (
-    <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-      <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Contact</h4>
+    <section className="space-y-3 rounded-xl border border-surface-border bg-surface-panel p-4">
+      <h4 className="text-xs font-semibold uppercase tracking-wide text-text-muted">Contact</h4>
       <div className="flex items-start gap-3">
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-blue-100 text-sm font-semibold text-blue-700">
           {(displayName(c) ?? "?").charAt(0).toUpperCase()}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold text-slate-900">{displayName(c)}</div>
-          {email ? <div className="truncate text-xs text-slate-500">{email}</div> : null}
-          {phone ? <div className="text-xs text-slate-500">{phone}</div> : null}
+          <div className="truncate text-sm font-semibold text-text-primary">{displayName(c)}</div>
+          {email ? <div className="truncate text-xs text-text-muted">{email}</div> : null}
+          {phone ? <div className="text-xs text-text-muted">{phone}</div> : null}
         </div>
-        <button className="rounded border px-2 py-1 text-xs text-slate-600" type="button" onClick={() => setEditing(!editing)}>{editing ? "Close" : t("common.edit")}</button>
+        <button className="rounded border px-2 py-1 text-xs text-text-muted" type="button" onClick={() => setEditing(!editing)}>{editing ? "Close" : t("common.edit")}</button>
       </div>
       {editing ? (
         <div className="space-y-2 rounded-lg border border-blue-100 bg-blue-50 p-3">
@@ -442,11 +589,11 @@ function ContactCard(props: { contact: ContactSummary; detail: ContactDetail | n
           <input className="w-full rounded border px-2 py-1 text-xs" placeholder="Address" value={draft.street} onChange={(e) => setDraft({ ...draft, street: e.target.value })} />
           <div className="grid grid-cols-2 gap-2"><input className="rounded border px-2 py-1 text-xs" placeholder="City" value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} /><input className="rounded border px-2 py-1 text-xs" placeholder="State" value={draft.state} onChange={(e) => setDraft({ ...draft, state: e.target.value })} /></div>
           <div className="grid grid-cols-2 gap-2"><input className="rounded border px-2 py-1 text-xs" placeholder="Country" value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} /><input className="rounded border px-2 py-1 text-xs" placeholder="Postal code" value={draft.postalCode} onChange={(e) => setDraft({ ...draft, postalCode: e.target.value })} /></div>
-          <button className="rounded bg-slate-900 px-3 py-1 text-xs text-white disabled:opacity-50" disabled={saving} type="button" onClick={() => void saveContact()}>{saving ? t("common.saving") : t("common.save")}</button>
+          <button className="rounded bg-action px-3 py-1 text-xs text-white disabled:opacity-50" disabled={saving} type="button" onClick={() => void saveContact()}>{saving ? t("common.saving") : t("common.save")}</button>
         </div>
       ) : null}
       {props.detail ? (
-        <div className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-xs text-slate-600">
+        <div className="rounded-lg border border-surface-border bg-surface-canvas p-3 text-xs text-text-muted">
           <div className="space-y-1.5">
             {email ? <InfoRow icon={<MailIcon />} value={email} /> : null}
             {phone ? <InfoRow icon={<PhoneIcon />} value={phone} /> : null}
@@ -459,7 +606,7 @@ function ContactCard(props: { contact: ContactSummary; detail: ContactDetail | n
           ) : null}
           {address ? (
             <div className="mt-2 border-t pt-2">
-              {address.street ? <div className="text-slate-600">{address.street}</div> : null}
+              {address.street ? <div className="text-text-muted">{address.street}</div> : null}
               {[address.city, address.state].filter(Boolean).join(", ") ? <div>{[address.city, address.state].filter(Boolean).join(", ")}</div> : null}
               {address.postalCode ? <div>CEP: {address.postalCode}</div> : null}
               {address.country ? <div>{address.country}</div> : null}
@@ -467,10 +614,34 @@ function ContactCard(props: { contact: ContactSummary; detail: ContactDetail | n
           ) : null}
         </div>
       ) : (
-        <p className="text-xs text-slate-400 italic">Loading full details...</p>
+        <p className="text-xs text-text-subtle italic">Loading full details...</p>
       )}
     </section>
   );
+}
+
+function LeadNotesPanel(props: { editingNoteId: string | null; notes: LeadNote[]; onAdd: (event: FormEvent<HTMLFormElement>) => void; onCancelEdit: () => void; onDelete: (note: LeadNote) => void; onEdit: (id: string) => void; onSave: (note: LeadNote, body: string) => void; saving: boolean }) {
+  return (
+    <section className="rounded-xl border border-surface-border bg-surface-panel p-4">
+      <div className="mb-4">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">{t("lead.notes")}</h3>
+        <p className="mt-1 text-xs text-text-muted">{t("lead.notes_description")}</p>
+      </div>
+      <form className="space-y-2" onSubmit={props.onAdd}>
+        <textarea className="min-h-20 w-full rounded-lg border border-surface-border px-3 py-2 text-sm" name="body" placeholder={t("lead.note_placeholder")} />
+        <div className="flex justify-end"><button className="rounded bg-action px-4 py-2 text-sm text-white disabled:opacity-50" disabled={props.saving} type="submit">{props.saving ? t("common.saving") : t("lead.add_note")}</button></div>
+      </form>
+      <div className="mt-4 space-y-3">
+        {props.notes.length ? props.notes.map((note) => <LeadNoteCard editing={props.editingNoteId === note.id} key={note.id} note={note} saving={props.saving} onCancel={props.onCancelEdit} onDelete={() => props.onDelete(note)} onEdit={() => props.onEdit(note.id)} onSave={(body) => props.onSave(note, body)} />) : <p className="rounded-lg border border-dashed border-surface-border p-4 text-sm text-text-muted">{t("lead.no_notes")}</p>}
+      </div>
+    </section>
+  );
+}
+
+function LeadNoteCard(props: { editing: boolean; note: LeadNote; onCancel: () => void; onDelete: () => void; onEdit: () => void; onSave: (body: string) => void; saving: boolean }) {
+  const [draft, setDraft] = useState(props.note.body);
+  useEffect(() => setDraft(props.note.body), [props.note.body, props.editing]);
+  return <article className="rounded-lg border border-surface-border bg-surface-canvas p-3">{props.editing ? <div className="space-y-2"><textarea className="min-h-20 w-full rounded-lg border border-surface-border px-3 py-2 text-sm" value={draft} onChange={(event) => setDraft(event.target.value)} /><div className="flex justify-end gap-2"><button className="rounded border px-3 py-1.5 text-xs" type="button" onClick={props.onCancel}>{t("common.cancel")}</button><button className="rounded bg-action px-3 py-1.5 text-xs text-white disabled:opacity-50" disabled={props.saving} type="button" onClick={() => props.onSave(draft)}>{t("common.save")}</button></div></div> : <><p className="whitespace-pre-wrap text-sm text-text-primary">{props.note.body}</p><div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted"><span>{formatDateTime(props.note.createdAt)}{props.note.updatedAt && props.note.updatedAt !== props.note.createdAt ? ` · ${t("lead.note_edited")}` : ""}</span><span className="flex gap-3"><button className="font-semibold text-text-muted" type="button" onClick={props.onEdit}>{t("common.edit")}</button><button className="font-semibold text-red-600" type="button" onClick={props.onDelete}>{t("common.delete")}</button></span></div></>}</article>;
 }
 
 function EmptyContactCard(props: { onCreated: (detail: ContactDetail) => Promise<void>; workspaceId: string }) {
@@ -506,23 +677,23 @@ function EmptyContactCard(props: { onCreated: (detail: ContactDetail) => Promise
     if (fresh.ok) await props.onCreated((await fresh.json()).contact);
   }
   return (
-    <section className="space-y-3 rounded-xl border border-dashed border-slate-300 bg-white p-4">
+    <section className="space-y-3 rounded-xl border border-dashed border-surface-border-strong bg-surface-panel p-4">
       <div className="flex items-center justify-between gap-3">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("common.contact")}</h4>
-        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500">{t("common.not_linked")}</span>
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-text-muted">{t("common.contact")}</h4>
+        <span className="rounded-full bg-surface-panel-muted px-2 py-0.5 text-[10px] font-medium text-text-muted">{t("common.not_linked")}</span>
       </div>
       <div className="flex items-center gap-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-400"><ContactIcon /></div>
-        <div className="min-w-0 flex-1 text-sm font-semibold text-slate-500">{t("common.no_contact_selected")}</div>
-        <button className="rounded border px-2 py-1 text-xs text-slate-600" type="button" onClick={() => setEditing(!editing)}>{editing ? t("common.close") : t("common.edit")}</button>
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface-panel-muted text-text-subtle"><ContactIcon /></div>
+        <div className="min-w-0 flex-1 text-sm font-semibold text-text-muted">{t("common.no_contact_selected")}</div>
+        <button className="rounded border px-2 py-1 text-xs text-text-muted" type="button" onClick={() => setEditing(!editing)}>{editing ? t("common.close") : t("common.edit")}</button>
       </div>
       {editing ? (
         <div className="space-y-2 rounded-lg border border-blue-100 bg-blue-50 p-3">
-          <div className="flex rounded-lg bg-white p-0.5 text-xs"><button className={`flex-1 rounded-md px-2 py-1 ${mode === "search" ? "bg-slate-900 text-white" : "text-slate-600"}`} type="button" onClick={() => setMode("search")}>{t("common.link_existing")}</button><button className={`flex-1 rounded-md px-2 py-1 ${mode === "create" ? "bg-slate-900 text-white" : "text-slate-600"}`} type="button" onClick={() => setMode("create")}>{t("common.create_new")}</button></div>
+          <div className="flex rounded-lg bg-surface-panel p-0.5 text-xs"><button className={`flex-1 rounded-md px-2 py-1 ${mode === "search" ? "bg-action text-white" : "text-text-muted"}`} type="button" onClick={() => setMode("search")}>{t("common.link_existing")}</button><button className={`flex-1 rounded-md px-2 py-1 ${mode === "create" ? "bg-action text-white" : "text-text-muted"}`} type="button" onClick={() => setMode("create")}>{t("common.create_new")}</button></div>
           {mode === "search" ? (
             <div className="space-y-2">
               <input className="w-full rounded border px-2 py-1 text-xs" placeholder={t("common.search_contacts")} value={search} onChange={(e) => setSearch(e.target.value)} />
-              {search.trim() ? <div className="max-h-40 overflow-auto rounded border bg-white shadow-sm">{results.length ? results.map((item) => <button className="block w-full px-2 py-1.5 text-left text-xs hover:bg-slate-50" disabled={saving} key={item.contact.id} type="button" onClick={() => void linkContact(item.contact.id)}>{displayName(item.contact)}{item.contact.email ? ` · ${item.contact.email}` : ""}</button>) : <div className="px-2 py-2 text-xs text-slate-400">{t("common.no_contacts_found")}</div>}</div> : null}
+              {search.trim() ? <div className="max-h-40 overflow-auto rounded border bg-surface-panel shadow-sm">{results.length ? results.map((item) => <button className="block w-full px-2 py-1.5 text-left text-xs hover:bg-surface-canvas" disabled={saving} key={item.contact.id} type="button" onClick={() => void linkContact(item.contact.id)}>{displayName(item.contact)}{item.contact.email ? ` · ${item.contact.email}` : ""}</button>) : <div className="px-2 py-2 text-xs text-text-subtle">{t("common.no_contacts_found")}</div>}</div> : null}
             </div>
           ) : (
             <>
@@ -532,12 +703,12 @@ function EmptyContactCard(props: { onCreated: (detail: ContactDetail) => Promise
               <input className="w-full rounded border px-2 py-1 text-xs" placeholder={t("common.address")} value={draft.street} onChange={(e) => setDraft({ ...draft, street: e.target.value })} />
               <div className="grid grid-cols-2 gap-2"><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.city")} value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} /><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.state")} value={draft.state} onChange={(e) => setDraft({ ...draft, state: e.target.value })} /></div>
               <div className="grid grid-cols-2 gap-2"><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.country")} value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} /><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.postal_code")} value={draft.postalCode} onChange={(e) => setDraft({ ...draft, postalCode: e.target.value })} /></div>
-              <button className="rounded bg-slate-900 px-3 py-1 text-xs text-white disabled:opacity-50" disabled={saving || !draft.firstName.trim()} type="button" onClick={() => void createContact()}>{saving ? t("common.saving") : t("common.create_and_link_contact")}</button>
+              <button className="rounded bg-action px-3 py-1 text-xs text-white disabled:opacity-50" disabled={saving || !draft.firstName.trim()} type="button" onClick={() => void createContact()}>{saving ? t("common.saving") : t("common.create_and_link_contact")}</button>
             </>
           )}
         </div>
       ) : null}
-      <div className="rounded-lg border border-slate-100 bg-slate-50 p-3 text-xs text-slate-500">
+      <div className="rounded-lg border border-surface-border bg-surface-canvas p-3 text-xs text-text-muted">
         <div className="space-y-2">
           <PlaceholderRow label="Name" />
           <PlaceholderRow label="Email" />
@@ -552,7 +723,7 @@ function EmptyContactCard(props: { onCreated: (detail: ContactDetail) => Promise
 }
 
 function InfoRow(props: { icon: ReactNode; value: string }) {
-  return <div className="flex items-center gap-2"><span className="shrink-0 text-slate-400">{props.icon}</span><span>{props.value}</span></div>;
+  return <div className="flex items-center gap-2"><span className="shrink-0 text-text-subtle">{props.icon}</span><span>{props.value}</span></div>;
 }
 
 function OrgCard(props: { detail: OrganizationRecord | null; expanded: boolean; onToggle: () => void; onUpdated: (org: OrganizationRecord) => void; org: OrganizationSummary; workspaceId: string }) {
@@ -574,20 +745,20 @@ function OrgCard(props: { detail: OrganizationRecord | null; expanded: boolean; 
     setEditing(false);
   }
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4">
+    <section className="rounded-xl border border-surface-border bg-surface-panel p-4">
       <button className="flex w-full items-center gap-3 text-left" type="button" onClick={props.onToggle}>
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-sm font-semibold text-slate-600">
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-panel-muted text-sm font-semibold text-text-muted">
           {(o.name ?? "O").charAt(0).toUpperCase()}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("common.organization")}</div>
-          <div className="truncate text-sm font-semibold text-slate-900">{o.name ?? "-"}</div>
-          {o.primaryEmail ? <div className="truncate text-xs text-slate-500">{o.primaryEmail}</div> : null}
-          {o.domain ? <div className="text-xs text-slate-500">{o.domain}</div> : null}
+          <div className="text-xs font-semibold uppercase tracking-wide text-text-muted">{t("common.organization")}</div>
+          <div className="truncate text-sm font-semibold text-text-primary">{o.name ?? "-"}</div>
+          {o.primaryEmail ? <div className="truncate text-xs text-text-muted">{o.primaryEmail}</div> : null}
+          {o.domain ? <div className="text-xs text-text-muted">{o.domain}</div> : null}
         </div>
-        <span className="text-lg leading-none text-slate-400">{props.expanded ? "-" : "+"}</span>
+        <span className="text-lg leading-none text-text-subtle">{props.expanded ? "-" : "+"}</span>
       </button>
-      <div className="mt-2 flex justify-end"><button className="rounded border px-2 py-1 text-xs text-slate-600" type="button" onClick={() => setEditing(!editing)}>{editing ? t("common.close") : t("common.edit")}</button></div>
+      <div className="mt-2 flex justify-end"><button className="rounded border px-2 py-1 text-xs text-text-muted" type="button" onClick={() => setEditing(!editing)}>{editing ? t("common.close") : t("common.edit")}</button></div>
       {editing ? (
         <div className="mt-3 space-y-2 rounded-lg border border-blue-100 bg-blue-50 p-3">
           <input className="w-full rounded border px-2 py-1 text-xs" placeholder={t("common.organization")} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
@@ -597,17 +768,17 @@ function OrgCard(props: { detail: OrganizationRecord | null; expanded: boolean; 
           <input className="w-full rounded border px-2 py-1 text-xs" placeholder={t("common.address")} value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} />
           <div className="grid grid-cols-2 gap-2"><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.city")} value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} /><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.state")} value={draft.state} onChange={(e) => setDraft({ ...draft, state: e.target.value })} /></div>
           <div className="grid grid-cols-2 gap-2"><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.country")} value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} /><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.postal_code")} value={draft.postalCode} onChange={(e) => setDraft({ ...draft, postalCode: e.target.value })} /></div>
-          <button className="rounded bg-slate-900 px-3 py-1 text-xs text-white disabled:opacity-50" disabled={saving || !draft.name.trim()} type="button" onClick={() => void saveOrg()}>{saving ? t("common.saving") : t("common.save")}</button>
+          <button className="rounded bg-action px-3 py-1 text-xs text-white disabled:opacity-50" disabled={saving || !draft.name.trim()} type="button" onClick={() => void saveOrg()}>{saving ? t("common.saving") : t("common.save")}</button>
         </div>
       ) : null}
       {props.expanded ? (
-        <div className="mt-3 space-y-2 border-t border-slate-100 pt-3 text-xs text-slate-600">
+        <div className="mt-3 space-y-2 border-t border-surface-border pt-3 text-xs text-text-muted">
           {o.domain ? <InfoRow icon={<GlobeIcon />} value={o.domain} /> : null}
           {o.primaryEmail ? <InfoRow icon={<MailIcon />} value={o.primaryEmail} /> : null}
           {o.primaryPhone ? <InfoRow icon={<PhoneIcon />} value={o.primaryPhone} /> : null}
           {emails.filter((email) => email.email !== o.primaryEmail).slice(0, 3).map((email) => <InfoRow icon={<MailIcon />} key={email.email} value={`${email.email}${email.label ? ` (${email.label})` : ""}`} />)}
           {phones.filter((phone) => phone.phone !== o.primaryPhone).slice(0, 3).map((phone) => <InfoRow icon={<PhoneIcon />} key={phone.phone} value={`${phone.phone}${phone.label ? ` (${phone.label})` : ""}`} />)}
-          {address ? <div className="border-t border-slate-100 pt-2">{address}</div> : null}
+          {address ? <div className="border-t border-surface-border pt-2">{address}</div> : null}
           {stringCustomField(o.customFields, "country") ? <div>{stringCustomField(o.customFields, "country")}</div> : null}
           {stringCustomField(o.customFields, "postalCode") ? <div>CEP: {stringCustomField(o.customFields, "postalCode")}</div> : null}
         </div>
@@ -648,22 +819,22 @@ function EmptyOrgCard(props: { onCreated: (organization: OrganizationRecord) => 
     if (fresh.ok) await props.onCreated((await fresh.json()).organization);
   }
   return (
-    <section className="rounded-xl border border-dashed border-slate-300 bg-white p-4">
+    <section className="rounded-xl border border-dashed border-surface-border-strong bg-surface-panel p-4">
       <div className="flex items-center gap-3">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-sm font-semibold text-slate-400">O</div>
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-surface-panel-muted text-sm font-semibold text-text-subtle">O</div>
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("common.organization")}</div>
-          <div className="text-sm font-semibold text-slate-500">{t("common.no_organization_linked")}</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-text-muted">{t("common.organization")}</div>
+          <div className="text-sm font-semibold text-text-muted">{t("common.no_organization_linked")}</div>
         </div>
-        <button className="rounded border px-2 py-1 text-xs text-slate-600" type="button" onClick={() => setEditing(!editing)}>{editing ? t("common.close") : t("common.edit")}</button>
+        <button className="rounded border px-2 py-1 text-xs text-text-muted" type="button" onClick={() => setEditing(!editing)}>{editing ? t("common.close") : t("common.edit")}</button>
       </div>
       {editing ? (
         <div className="mt-3 space-y-2 rounded-lg border border-blue-100 bg-blue-50 p-3">
-          <div className="flex rounded-lg bg-white p-0.5 text-xs"><button className={`flex-1 rounded-md px-2 py-1 ${mode === "search" ? "bg-slate-900 text-white" : "text-slate-600"}`} type="button" onClick={() => setMode("search")}>{t("common.link_existing")}</button><button className={`flex-1 rounded-md px-2 py-1 ${mode === "create" ? "bg-slate-900 text-white" : "text-slate-600"}`} type="button" onClick={() => setMode("create")}>{t("common.create_new")}</button></div>
+          <div className="flex rounded-lg bg-surface-panel p-0.5 text-xs"><button className={`flex-1 rounded-md px-2 py-1 ${mode === "search" ? "bg-action text-white" : "text-text-muted"}`} type="button" onClick={() => setMode("search")}>{t("common.link_existing")}</button><button className={`flex-1 rounded-md px-2 py-1 ${mode === "create" ? "bg-action text-white" : "text-text-muted"}`} type="button" onClick={() => setMode("create")}>{t("common.create_new")}</button></div>
           {mode === "search" ? (
             <div className="space-y-2">
               <input className="w-full rounded border px-2 py-1 text-xs" placeholder={t("common.search_organizations")} value={search} onChange={(e) => setSearch(e.target.value)} />
-              {search.trim() ? <div className="max-h-40 overflow-auto rounded border bg-white shadow-sm">{results.length ? results.map((organization) => <button className="block w-full px-2 py-1.5 text-left text-xs hover:bg-slate-50" disabled={saving} key={organization.id} type="button" onClick={() => void linkOrganization(organization.id)}>{organization.name}{organization.domain ? ` · ${organization.domain}` : ""}</button>) : <div className="px-2 py-2 text-xs text-slate-400">{t("common.no_organizations_found")}</div>}</div> : null}
+              {search.trim() ? <div className="max-h-40 overflow-auto rounded border bg-surface-panel shadow-sm">{results.length ? results.map((organization) => <button className="block w-full px-2 py-1.5 text-left text-xs hover:bg-surface-canvas" disabled={saving} key={organization.id} type="button" onClick={() => void linkOrganization(organization.id)}>{organization.name}{organization.domain ? ` · ${organization.domain}` : ""}</button>) : <div className="px-2 py-2 text-xs text-text-subtle">{t("common.no_organizations_found")}</div>}</div> : null}
             </div>
           ) : (
             <>
@@ -674,12 +845,12 @@ function EmptyOrgCard(props: { onCreated: (organization: OrganizationRecord) => 
               <input className="w-full rounded border px-2 py-1 text-xs" placeholder={t("common.address")} value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} />
               <div className="grid grid-cols-2 gap-2"><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.city")} value={draft.city} onChange={(e) => setDraft({ ...draft, city: e.target.value })} /><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.state")} value={draft.state} onChange={(e) => setDraft({ ...draft, state: e.target.value })} /></div>
               <div className="grid grid-cols-2 gap-2"><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.country")} value={draft.country} onChange={(e) => setDraft({ ...draft, country: e.target.value })} /><input className="rounded border px-2 py-1 text-xs" placeholder={t("common.postal_code")} value={draft.postalCode} onChange={(e) => setDraft({ ...draft, postalCode: e.target.value })} /></div>
-              <button className="rounded bg-slate-900 px-3 py-1 text-xs text-white disabled:opacity-50" disabled={saving || !draft.name.trim()} type="button" onClick={() => void createOrganization()}>{saving ? t("common.saving") : t("common.create_and_link_organization")}</button>
+              <button className="rounded bg-action px-3 py-1 text-xs text-white disabled:opacity-50" disabled={saving || !draft.name.trim()} type="button" onClick={() => void createOrganization()}>{saving ? t("common.saving") : t("common.create_and_link_organization")}</button>
             </>
           )}
         </div>
       ) : null}
-      <div className="mt-3 rounded-lg border border-slate-100 bg-slate-50 p-3 text-xs text-slate-500">
+      <div className="mt-3 rounded-lg border border-surface-border bg-surface-canvas p-3 text-xs text-text-muted">
         <div className="space-y-2">
           <PlaceholderRow label="Name" />
           <PlaceholderRow label="Domain" />
@@ -693,21 +864,68 @@ function EmptyOrgCard(props: { onCreated: (organization: OrganizationRecord) => 
 }
 
 function PlaceholderRow(props: { label: string }) {
-  return <div className="flex justify-between gap-3"><span>{props.label}</span><span className="text-slate-300">-</span></div>;
+  return <div className="flex justify-between gap-3"><span>{props.label}</span><span className="text-text-subtle">-</span></div>;
+}
+
+function SourceField(props: { onChange: (value: string) => void; onCreate: (value: string) => void; onDelete: (option: LeadSourceOption) => void; onEdit: (option: LeadSourceOption) => void; options: LeadSourceOption[]; value: string }) {
+  const [open, setOpen] = useState(false);
+  const query = props.value.trim().toLowerCase();
+  const options = props.options.filter((option) => !query || option.name.toLowerCase().includes(query));
+  const isExact = props.options.some((option) => option.name.toLowerCase() === query);
+  const showCreate = Boolean(props.value.trim()) && !isExact;
+  return (
+    <div className="relative block text-sm">
+      <span className="font-medium text-text-primary">{t("common.source")}</span>
+      <div className="relative mt-1">
+        <input className="w-full rounded-lg border border-surface-border px-3 py-2 pr-8" placeholder={t("lead.source_placeholder")} value={props.value} onBlur={() => setTimeout(() => setOpen(false), 120)} onFocus={() => setOpen(true)} onChange={(e) => { props.onChange(e.target.value); setOpen(true); }} />
+        {props.value ? <button className="absolute right-2 top-1/2 -translate-y-1/2 text-text-subtle hover:text-text-muted" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { props.onChange(""); setOpen(true); }}>x</button> : null}
+      </div>
+      {open && (options.length > 0 || showCreate) ? (
+        <div className="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border border-surface-border bg-surface-panel p-1 shadow-lg">
+          {options.map((option) => (
+            <div className="flex items-center gap-1 rounded hover:bg-surface-canvas" key={option.id}>
+              <button className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-sm" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { props.onChange(option.name); setOpen(false); }}>{option.name}</button>
+              <button className="px-2 py-1 text-xs text-text-muted" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onEdit(option)}>{t("common.edit")}</button>
+              <button className="px-2 py-1 text-xs text-red-600" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onDelete(option)}>{t("common.delete")}</button>
+            </div>
+          ))}
+          {showCreate ? <button className="block w-full rounded border border-dashed px-2 py-1.5 text-left text-sm font-medium" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { props.onCreate(props.value.trim()); setOpen(false); }}>+ {t("common.create")} "{props.value.trim()}"</button> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SourceEditModal(props: { onClose: () => void; onSave: (name: string) => void; source: LeadSourceOption }) {
+  const [name, setName] = useState(props.source.name);
+  return (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-6">
+      <section className="w-full max-w-md rounded-2xl bg-surface-panel p-6 shadow-2xl">
+        <div className="mb-5 flex items-center justify-between gap-4">
+          <div><h3 className="text-lg font-semibold text-text-primary">{t("lead.edit_source")}</h3><p className="mt-1 text-sm text-text-muted">{t("lead.edit_source_description")}</p></div>
+          <button className="rounded-lg border px-3 py-1 text-sm" type="button" onClick={props.onClose}>{t("common.close")}</button>
+        </div>
+        <div className="space-y-4">
+          <label className="block text-sm"><span className="font-medium text-text-primary">{t("common.name")}</span><input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></label>
+          <div className="flex justify-end gap-2 border-t pt-4"><button className="rounded-lg border px-4 py-2 text-sm" type="button" onClick={props.onClose}>{t("common.cancel")}</button><button className="rounded-lg bg-action px-4 py-2 text-sm font-medium text-white disabled:opacity-50" disabled={!name.trim()} type="button" onClick={() => props.onSave(name)}>{t("lead.save_source")}</button></div>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 function EditableTags(props: { color: string; colors: string[]; listOpen: boolean; onAdd: (raw: string, color?: string) => void; onColorChange: (color: string) => void; onCreate: (raw: string, color: string) => void; onDeleteTag: (tag: PipelineTagOption) => void; onEditTag: (tag: PipelineTagOption) => void; onQueryBlur: () => void; onQueryChange: (query: string) => void; onQueryFocus: () => void; onRemove: (tag: string) => void; onSave: () => void; onToggleColorPicker: () => void; query: string; saving: boolean; showColorPicker: boolean; suggestions: PipelineTagOption[]; tags: string[] }) {
   const defaults = [{ color: "#ef4444", name: "hot" }, { color: "#f59e0b", name: "warm" }, { color: "#3b82f6", name: "cold" }];
   const isDefault = (tag: PipelineTagOption) => ["hot", "warm", "cold"].includes(tag.name.toLowerCase());
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-3">
+    <div className="rounded-lg border border-surface-border bg-surface-panel p-3">
       <div className="mb-2 flex flex-wrap gap-1">
-        {props.tags.length ? props.tags.map((tag) => <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-white" key={tag} style={{ backgroundColor: parseTag(tag).color }}>{parseTag(tag).name}<button className="text-white/70 hover:text-white" type="button" onClick={() => props.onRemove(tag)}>x</button></span>) : <span className="text-xs text-slate-400">{t("common.no_tags_yet")}</span>}
+        {props.tags.length ? props.tags.map((tag) => <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium text-white" key={tag} style={{ backgroundColor: parseTag(tag).color }}>{parseTag(tag).name}<button className="text-white/70 hover:text-white" type="button" onClick={() => props.onRemove(tag)}>x</button></span>) : <span className="text-xs text-text-subtle">{t("common.no_tags_yet")}</span>}
       </div>
       <div className="flex gap-2">
         <input className="min-w-0 flex-1 rounded border px-2 py-1 text-sm" placeholder={t("common.search_or_create_tag")} value={props.query} onBlur={props.onQueryBlur} onFocus={props.onQueryFocus} onChange={(e) => props.onQueryChange(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); props.onAdd(props.query, props.color); } }} />
         <button className="h-8 w-8 shrink-0 rounded border" type="button" style={{ backgroundColor: props.color }} onClick={props.onToggleColorPicker} />
-        <button className="rounded bg-slate-900 px-3 py-1 text-xs text-white disabled:opacity-50" disabled={props.saving} type="button" onClick={props.onSave}>{props.saving ? t("common.saving") : t("common.save")}</button>
+        <button className="rounded bg-action px-3 py-1 text-xs text-white disabled:opacity-50" disabled={props.saving} type="button" onClick={props.onSave}>{props.saving ? t("common.saving") : t("common.save")}</button>
       </div>
       <div className="mt-2 flex flex-wrap gap-1 border-t pt-2">
         {defaults.map((item) => {
@@ -716,7 +934,7 @@ function EditableTags(props: { color: string; colors: string[]; listOpen: boolea
         })}
       </div>
       {props.showColorPicker ? <div className="mt-2 flex flex-wrap gap-1 border-t pt-2">{props.colors.map((color) => <button className="h-5 w-5 rounded-full border-2" key={color} type="button" style={{ backgroundColor: color, borderColor: color === props.color ? "#000" : "transparent" }} onClick={() => { props.onColorChange(color); props.onToggleColorPicker(); }} />)}</div> : null}
-      {props.listOpen ? <div className="mt-2 max-h-[108px] overflow-y-auto space-y-1 rounded border border-slate-200 bg-white p-1 text-sm shadow-sm">{props.suggestions.filter((tag) => !props.tags.includes(tag.tag)).map((tag) => <div className="flex items-center gap-1 rounded hover:bg-slate-50" key={tag.id}><button className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-left" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onAdd(tag.tag)}><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} /><span className="truncate">{tag.name}</span></button>{!isDefault(tag) ? <button className="px-2 py-1 text-xs text-slate-500" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onEditTag(tag)}>{t("common.edit")}</button> : null}{!isDefault(tag) ? <button className="px-2 py-1 text-xs text-red-600" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onDeleteTag(tag)}>{t("common.delete")}</button> : null}</div>)}{props.suggestions.length === 0 ? <div className="px-2 py-2 text-xs text-slate-400">{t("common.no_pipeline_tags_found")}</div> : null}{props.query.trim() && !props.suggestions.some((tag) => tag.name.toLowerCase() === props.query.trim().toLowerCase()) ? <button className="block w-full rounded border border-dashed px-2 py-1 text-left font-medium" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onCreate(props.query, props.color)}>+ {t("common.create")} "{props.query.trim()}"</button> : null}</div> : null}
+      {props.listOpen ? <div className="mt-2 max-h-[108px] overflow-y-auto space-y-1 rounded border border-surface-border bg-surface-panel p-1 text-sm shadow-sm">{props.suggestions.filter((tag) => !props.tags.includes(tag.tag)).map((tag) => <div className="flex items-center gap-1 rounded hover:bg-surface-canvas" key={tag.id}><button className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1 text-left" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onAdd(tag.tag)}><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: tag.color }} /><span className="truncate">{tag.name}</span></button>{!isDefault(tag) ? <button className="px-2 py-1 text-xs text-text-muted" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onEditTag(tag)}>{t("common.edit")}</button> : null}{!isDefault(tag) ? <button className="px-2 py-1 text-xs text-red-600" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onDeleteTag(tag)}>{t("common.delete")}</button> : null}</div>)}{props.suggestions.length === 0 ? <div className="px-2 py-2 text-xs text-text-subtle">{t("common.no_pipeline_tags_found")}</div> : null}{props.query.trim() && !props.suggestions.some((tag) => tag.name.toLowerCase() === props.query.trim().toLowerCase()) ? <button className="block w-full rounded border border-dashed px-2 py-1 text-left font-medium" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => props.onCreate(props.query, props.color)}>+ {t("common.create")} "{props.query.trim()}"</button> : null}</div> : null}
     </div>
   );
 }
@@ -726,16 +944,16 @@ function TagEditModal(props: { colors: string[]; onClose: () => void; onSave: (i
   const [color, setColor] = useState(props.tag.color);
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/50 p-6">
-      <section className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
+      <section className="w-full max-w-md rounded-2xl bg-surface-panel p-6 shadow-2xl">
         <div className="mb-5 flex items-center justify-between gap-4">
-          <div><h3 className="text-lg font-semibold text-slate-900">{t("tags.edit_pipeline_tag")}</h3><p className="mt-1 text-sm text-slate-500">{t("tags.edit_pipeline_tag_description")}</p></div>
+          <div><h3 className="text-lg font-semibold text-text-primary">{t("tags.edit_pipeline_tag")}</h3><p className="mt-1 text-sm text-text-muted">{t("tags.edit_pipeline_tag_description")}</p></div>
           <button className="rounded-lg border px-3 py-1 text-sm" type="button" onClick={props.onClose}>{t("common.close")}</button>
         </div>
         <div className="space-y-4">
-          <label className="block text-sm"><span className="font-medium text-slate-700">{t("common.name")}</span><input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></label>
-          <label className="block text-sm"><span className="font-medium text-slate-700">{t("stage.color")}</span><div className="mt-1 flex items-center gap-2"><input className="h-10 w-14 rounded border" type="color" value={color} onChange={(e) => setColor(e.target.value)} /><input className="min-w-0 flex-1 rounded-lg border border-surface-border px-3 py-2" value={color} onChange={(e) => setColor(e.target.value)} /></div></label>
+          <label className="block text-sm"><span className="font-medium text-text-primary">{t("common.name")}</span><input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" value={name} onChange={(e) => setName(e.target.value)} autoFocus /></label>
+          <label className="block text-sm"><span className="font-medium text-text-primary">{t("stage.color")}</span><div className="mt-1 flex items-center gap-2"><input className="h-10 w-14 rounded border" type="color" value={color} onChange={(e) => setColor(e.target.value)} /><input className="min-w-0 flex-1 rounded-lg border border-surface-border px-3 py-2" value={color} onChange={(e) => setColor(e.target.value)} /></div></label>
           <div className="flex flex-wrap gap-2">{props.colors.map((item) => <button className="h-7 w-7 rounded-full border-2" key={item} style={{ backgroundColor: item, borderColor: item === color ? "#0f172a" : "transparent" }} type="button" onClick={() => setColor(item)} />)}</div>
-          <div className="flex justify-end gap-2 border-t pt-4"><button className="rounded-lg border px-4 py-2 text-sm" type="button" onClick={props.onClose}>{t("common.cancel")}</button><button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" disabled={!name.trim() || !/^#[0-9a-f]{6}$/i.test(color)} type="button" onClick={() => props.onSave({ name, color })}>{t("tags.save_tag")}</button></div>
+          <div className="flex justify-end gap-2 border-t pt-4"><button className="rounded-lg border px-4 py-2 text-sm" type="button" onClick={props.onClose}>{t("common.cancel")}</button><button className="rounded-lg bg-action px-4 py-2 text-sm font-medium text-white disabled:opacity-50" disabled={!name.trim() || !/^#[0-9a-f]{6}$/i.test(color)} type="button" onClick={() => props.onSave({ name, color })}>{t("tags.save_tag")}</button></div>
         </div>
       </section>
     </div>
@@ -747,7 +965,7 @@ function FieldSetupModal(props: { creating: boolean; draft: { dataType: string; 
     const stageIds = fieldVisibilityStages(field);
     return props.fieldEdits[field.id] ?? { dataType: field.dataType, label: field.label, options: fieldOptions(field).join("\n"), stageIds, visibility: stageIds.length ? "selected" : "all" };
   }
-  return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50"><section className="flex h-[88vh] w-[90vw] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"><div className="flex items-start justify-between gap-4 border-b border-slate-200 px-6 py-5"><div><h3 className="text-xl font-semibold text-slate-900">Edit card fields</h3><p className="mt-1 text-sm text-slate-500">Create, edit, remove, and choose which stages show each input in the middle column of the card.</p></div><button className="rounded-lg border px-3 py-2 text-sm" type="button" onClick={props.onClose}>Close</button></div><div className="flex-1 space-y-5 overflow-y-auto p-6">{props.creating ? <div className="space-y-3 rounded-xl border border-blue-100 bg-blue-50 p-4"><h4 className="text-sm font-semibold text-slate-900">New card field</h4><div className="grid gap-3 md:grid-cols-3"><label className="text-sm"><span className="font-medium text-slate-700">Field name</span><input className="mt-1 w-full rounded border px-3 py-2 text-sm" placeholder="Proposal value" value={props.draft.label} onChange={(e) => props.onDraftChange({ label: e.target.value })} /></label><label className="text-sm"><span className="font-medium text-slate-700">Field type</span><select className="mt-1 w-full rounded border px-3 py-2 text-sm" value={props.draft.dataType} onChange={(e) => props.onDraftChange({ dataType: e.target.value })}>{fieldTypeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label className="text-sm"><span className="font-medium text-slate-700">Where it appears</span><select className="mt-1 w-full rounded border px-3 py-2 text-sm" value={props.draft.visibility} onChange={(e) => props.onDraftChange({ stageIds: [], visibility: e.target.value })}><option value="current">Current stage only</option><option value="all">All stages</option><option value="selected">Selected stages</option></select></label></div>{props.draft.visibility === "selected" ? <label className="block text-sm"><span className="font-medium text-slate-700">Stages</span><select className="mt-1 h-28 w-full rounded border px-3 py-2 text-sm" multiple value={props.draft.stageIds} onChange={(e) => props.onDraftChange({ stageIds: Array.from(e.currentTarget.selectedOptions).map((option) => option.value) })}>{props.stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select></label> : null}{(props.draft.dataType === "select" || props.draft.dataType === "multi_select") ? <label className="block text-sm"><span className="font-medium text-slate-700">Choices</span><textarea className="mt-1 w-full rounded border px-3 py-2 text-sm" placeholder="One option per line" rows={3} value={props.draft.options} onChange={(e) => props.onDraftChange({ options: e.target.value })} /></label> : null}<div className="flex gap-2"><button className="rounded bg-slate-900 px-4 py-2 text-sm text-white" type="button" onClick={props.onCreate}>Create field</button><button className="rounded border px-4 py-2 text-sm" type="button" onClick={props.onCancelCreate}>Cancel</button></div></div> : <button className="rounded-lg border border-dashed px-4 py-3 text-sm font-medium text-slate-600 hover:bg-slate-50" type="button" onClick={props.onStartCreate}>+ Add card field</button>}{props.fields.length ? <div className="space-y-3">{props.fields.map((field) => { const draft = draftFor(field); return <div className="space-y-3 rounded-xl border border-slate-200 p-4" key={field.id}><div className="grid gap-3 md:grid-cols-3"><label className="text-sm"><span className="font-medium text-slate-700">Field name</span><input className="mt-1 w-full rounded border px-3 py-2 text-sm" value={draft.label} onChange={(e) => props.onEditChange(field, { label: e.target.value })} /></label><label className="text-sm"><span className="font-medium text-slate-700">Field type</span><select className="mt-1 w-full rounded border px-3 py-2 text-sm" value={draft.dataType} onChange={(e) => props.onEditChange(field, { dataType: e.target.value })}>{fieldTypeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label className="text-sm"><span className="font-medium text-slate-700">Where it appears</span><select className="mt-1 w-full rounded border px-3 py-2 text-sm" value={draft.visibility} onChange={(e) => props.onEditChange(field, { stageIds: [], visibility: e.target.value })}><option value="all">All stages</option><option value="selected">Selected stages</option></select></label></div>{draft.visibility === "selected" ? <label className="block text-sm"><span className="font-medium text-slate-700">Stages</span><select className="mt-1 h-28 w-full rounded border px-3 py-2 text-sm" multiple value={draft.stageIds} onChange={(e) => props.onEditChange(field, { stageIds: Array.from(e.currentTarget.selectedOptions).map((option) => option.value) })}>{props.stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select></label> : null}{(draft.dataType === "select" || draft.dataType === "multi_select") ? <label className="block text-sm"><span className="font-medium text-slate-700">Choices</span><textarea className="mt-1 w-full rounded border px-3 py-2 text-sm" placeholder="One option per line" rows={3} value={draft.options} onChange={(e) => props.onEditChange(field, { options: e.target.value })} /></label> : null}<div className="flex justify-end gap-2"><button className="rounded border px-3 py-2 text-sm text-red-600" type="button" onClick={() => props.onDelete(field)}>Delete</button><button className="rounded bg-slate-900 px-3 py-2 text-sm text-white" type="button" onClick={() => props.onSaveEdit(field)}>Save field</button></div></div>; })}</div> : <div className="rounded-lg border border-dashed p-8 text-center text-sm text-slate-500">No custom card fields yet.</div>}</div></section></div>;
+  return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50"><section className="flex h-[88vh] w-[90vw] flex-col overflow-hidden rounded-2xl bg-surface-panel shadow-2xl"><div className="flex items-start justify-between gap-4 border-b border-surface-border px-6 py-5"><div><h3 className="text-xl font-semibold text-text-primary">Edit card fields</h3><p className="mt-1 text-sm text-text-muted">Create, edit, remove, and choose which stages show each input in the middle column of the card.</p></div><button className="rounded-lg border px-3 py-2 text-sm" type="button" onClick={props.onClose}>Close</button></div><div className="flex-1 space-y-5 overflow-y-auto p-6">{props.creating ? <div className="space-y-3 rounded-xl border border-blue-100 bg-blue-50 p-4"><h4 className="text-sm font-semibold text-text-primary">New card field</h4><div className="grid gap-3 md:grid-cols-3"><label className="text-sm"><span className="font-medium text-text-primary">Field name</span><input className="mt-1 w-full rounded border px-3 py-2 text-sm" placeholder="Proposal value" value={props.draft.label} onChange={(e) => props.onDraftChange({ label: e.target.value })} /></label><label className="text-sm"><span className="font-medium text-text-primary">Field type</span><select className="mt-1 w-full rounded border px-3 py-2 text-sm" value={props.draft.dataType} onChange={(e) => props.onDraftChange({ dataType: e.target.value })}>{fieldTypeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label className="text-sm"><span className="font-medium text-text-primary">Where it appears</span><select className="mt-1 w-full rounded border px-3 py-2 text-sm" value={props.draft.visibility} onChange={(e) => props.onDraftChange({ stageIds: [], visibility: e.target.value })}><option value="current">Current stage only</option><option value="all">All stages</option><option value="selected">Selected stages</option></select></label></div>{props.draft.visibility === "selected" ? <label className="block text-sm"><span className="font-medium text-text-primary">Stages</span><select className="mt-1 h-28 w-full rounded border px-3 py-2 text-sm" multiple value={props.draft.stageIds} onChange={(e) => props.onDraftChange({ stageIds: Array.from(e.currentTarget.selectedOptions).map((option) => option.value) })}>{props.stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select></label> : null}{(props.draft.dataType === "select" || props.draft.dataType === "multi_select") ? <label className="block text-sm"><span className="font-medium text-text-primary">Choices</span><textarea className="mt-1 w-full rounded border px-3 py-2 text-sm" placeholder="One option per line" rows={3} value={props.draft.options} onChange={(e) => props.onDraftChange({ options: e.target.value })} /></label> : null}<div className="flex gap-2"><button className="rounded bg-action px-4 py-2 text-sm text-white" type="button" onClick={props.onCreate}>Create field</button><button className="rounded border px-4 py-2 text-sm" type="button" onClick={props.onCancelCreate}>Cancel</button></div></div> : <button className="rounded-lg border border-dashed px-4 py-3 text-sm font-medium text-text-muted hover:bg-surface-canvas" type="button" onClick={props.onStartCreate}>+ Add card field</button>}{props.fields.length ? <div className="space-y-3">{props.fields.map((field) => { const draft = draftFor(field); return <div className="space-y-3 rounded-xl border border-surface-border p-4" key={field.id}><div className="grid gap-3 md:grid-cols-3"><label className="text-sm"><span className="font-medium text-text-primary">Field name</span><input className="mt-1 w-full rounded border px-3 py-2 text-sm" value={draft.label} onChange={(e) => props.onEditChange(field, { label: e.target.value })} /></label><label className="text-sm"><span className="font-medium text-text-primary">Field type</span><select className="mt-1 w-full rounded border px-3 py-2 text-sm" value={draft.dataType} onChange={(e) => props.onEditChange(field, { dataType: e.target.value })}>{fieldTypeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label><label className="text-sm"><span className="font-medium text-text-primary">Where it appears</span><select className="mt-1 w-full rounded border px-3 py-2 text-sm" value={draft.visibility} onChange={(e) => props.onEditChange(field, { stageIds: [], visibility: e.target.value })}><option value="all">All stages</option><option value="selected">Selected stages</option></select></label></div>{draft.visibility === "selected" ? <label className="block text-sm"><span className="font-medium text-text-primary">Stages</span><select className="mt-1 h-28 w-full rounded border px-3 py-2 text-sm" multiple value={draft.stageIds} onChange={(e) => props.onEditChange(field, { stageIds: Array.from(e.currentTarget.selectedOptions).map((option) => option.value) })}>{props.stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</select></label> : null}{(draft.dataType === "select" || draft.dataType === "multi_select") ? <label className="block text-sm"><span className="font-medium text-text-primary">Choices</span><textarea className="mt-1 w-full rounded border px-3 py-2 text-sm" placeholder="One option per line" rows={3} value={draft.options} onChange={(e) => props.onEditChange(field, { options: e.target.value })} /></label> : null}<div className="flex justify-end gap-2"><button className="rounded border px-3 py-2 text-sm text-red-600" type="button" onClick={() => props.onDelete(field)}>Delete</button><button className="rounded bg-action px-3 py-2 text-sm text-white" type="button" onClick={() => props.onSaveEdit(field)}>Save field</button></div></div>; })}</div> : <div className="rounded-lg border border-dashed p-8 text-center text-sm text-text-muted">No custom card fields yet.</div>}</div></section></div>;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -761,25 +979,25 @@ function LeadCustomFieldsEditor(props: { fields: FieldDefinition[]; onChange: (v
   const fields = props.fields.filter((field) => !field.isSystem);
   if (fields.length === 0) return null;
   function update(key: string, value: unknown) { props.onChange({ ...props.values, [key]: value }); }
-  return <section className="space-y-3"><h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">{t("fields.pipeline_fields")}</h4><div className="grid grid-cols-2 gap-3">{fields.map((field) => <CustomFieldInput field={field} key={field.id} value={props.values[field.key]} onChange={(value) => update(field.key, value)} />)}</div></section>;
+  return <section className="space-y-3"><h4 className="text-xs font-semibold uppercase tracking-wide text-text-muted">{t("fields.pipeline_fields")}</h4><div className="grid grid-cols-2 gap-3">{fields.map((field) => <CustomFieldInput field={field} key={field.id} value={props.values[field.key]} onChange={(value) => update(field.key, value)} />)}</div></section>;
 }
 
 function CustomFieldInput(props: { field: FieldDefinition; onChange: (value: unknown) => void; value: unknown }) {
   const value = props.value;
   if (props.field.dataType === "boolean") return <label className="mt-6 flex items-center gap-2 text-sm"><input checked={value === true} type="checkbox" onChange={(e) => props.onChange(e.target.checked)} /> {props.field.label}</label>;
-  if (props.field.dataType === "textarea") return <label className="col-span-2 block text-sm"><span className="font-medium text-slate-700">{props.field.label}</span><textarea className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" rows={3} value={value == null ? "" : String(value)} onChange={(e) => props.onChange(e.target.value)} /></label>;
-  if (props.field.dataType === "select") return <label className="block text-sm"><span className="font-medium text-slate-700">{props.field.label}</span><select className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" value={value == null ? "" : String(value)} onChange={(e) => props.onChange(e.target.value)}><option value="">{t("common.select")}</option>{fieldOptions(props.field).map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
+  if (props.field.dataType === "textarea") return <label className="col-span-2 block text-sm"><span className="font-medium text-text-primary">{props.field.label}</span><textarea className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" rows={3} value={value == null ? "" : String(value)} onChange={(e) => props.onChange(e.target.value)} /></label>;
+  if (props.field.dataType === "select") return <label className="block text-sm"><span className="font-medium text-text-primary">{props.field.label}</span><select className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" value={value == null ? "" : String(value)} onChange={(e) => props.onChange(e.target.value)}><option value="">{t("common.select")}</option>{fieldOptions(props.field).map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
   if (props.field.dataType === "multi_select") {
     const values = Array.isArray(value) ? value.map(String) : [];
-    return <label className="block text-sm"><span className="font-medium text-slate-700">{props.field.label}</span><select className="mt-1 min-h-28 w-full rounded-lg border border-surface-border px-3 py-2" multiple value={values} onChange={(e) => props.onChange(Array.from(e.currentTarget.selectedOptions).map((option) => option.value))}>{fieldOptions(props.field).map((option) => <option key={option} value={option}>{option}</option>)}</select><span className="mt-1 block text-xs text-slate-400">{t("fields.hold_multi_select")}</span></label>;
+    return <label className="block text-sm"><span className="font-medium text-text-primary">{props.field.label}</span><select className="mt-1 min-h-28 w-full rounded-lg border border-surface-border px-3 py-2" multiple value={values} onChange={(e) => props.onChange(Array.from(e.currentTarget.selectedOptions).map((option) => option.value))}>{fieldOptions(props.field).map((option) => <option key={option} value={option}>{option}</option>)}</select><span className="mt-1 block text-xs text-text-subtle">{t("fields.hold_multi_select")}</span></label>;
   }
   const type = props.field.dataType === "number" || props.field.dataType === "currency" ? "number" : props.field.dataType === "date" ? "date" : props.field.dataType === "datetime" ? "datetime-local" : props.field.dataType === "email" ? "email" : props.field.dataType === "phone" ? "tel" : props.field.dataType === "url" ? "url" : "text";
-  return <label className="block text-sm"><span className="font-medium text-slate-700">{props.field.label}</span><input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" type={type} value={value == null ? "" : String(value)} onChange={(e) => props.onChange((props.field.dataType === "number" || props.field.dataType === "currency") && e.target.value ? Number(e.target.value) : e.target.value)} /></label>;
+  return <label className="block text-sm"><span className="font-medium text-text-primary">{props.field.label}</span><input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" type={type} value={value == null ? "" : String(value)} onChange={(e) => props.onChange((props.field.dataType === "number" || props.field.dataType === "currency") && e.target.value ? Number(e.target.value) : e.target.value)} /></label>;
 }
 
 function QuickActionButton(props: { icon: ReactNode; label: string; onClick: () => void }) {
   return (
-    <button className="inline-flex items-center gap-1.5 rounded-lg border bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50" type="button" onClick={props.onClick}>
+    <button className="inline-flex items-center gap-1.5 rounded-lg border bg-surface-panel px-3 py-1.5 text-xs font-medium text-text-primary shadow-sm hover:bg-surface-canvas" type="button" onClick={props.onClick}>
       {props.icon}{props.label}
     </button>
   );
@@ -788,22 +1006,22 @@ function QuickActionButton(props: { icon: ReactNode; label: string; onClick: () 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 function SidebarField(props: { label: string; value?: string | null }) {
   if (!props.value) return null;
-  return <div className="flex justify-between"><dt className="text-slate-500">{props.label}</dt><dd className="font-medium text-slate-800">{props.value}</dd></div>;
+  return <div className="flex justify-between"><dt className="text-text-muted">{props.label}</dt><dd className="font-medium text-text-primary">{props.value}</dd></div>;
 }
 
 function InfoBox(props: { label: string; value?: string | null }) {
   if (!props.value) return null;
-  return <div className="rounded-lg border border-slate-200 bg-white p-3"><dt className="text-xs font-medium uppercase tracking-wide text-slate-500">{props.label}</dt><dd className="mt-1 text-sm font-semibold text-slate-900">{props.value}</dd></div>;
+  return <div className="rounded-lg border border-surface-border bg-surface-panel p-3"><dt className="text-xs font-medium uppercase tracking-wide text-text-muted">{props.label}</dt><dd className="mt-1 text-sm font-semibold text-text-primary">{props.value}</dd></div>;
 }
 
 function StatusBadge(props: { status: string }) {
-  const colors: Record<string, string> = { open: "bg-blue-100 text-blue-700", won: "bg-emerald-100 text-emerald-700", lost: "bg-red-100 text-red-700", archived: "bg-slate-100 text-slate-600" };
-  return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${colors[props.status] ?? "bg-slate-100"}`}>{props.status}</span>;
+  const colors: Record<string, string> = { open: "bg-blue-100 text-blue-700", won: "bg-emerald-100 text-emerald-700", lost: "bg-red-100 text-red-700", archived: "bg-surface-panel-muted text-text-muted" };
+  return <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${colors[props.status] ?? "bg-surface-panel-muted"}`}>{props.status}</span>;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 function EmptyState(props: { icon?: ReactNode; text: string }) {
-  return <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed p-5 text-sm text-slate-400">{props.icon}{props.text}</div>;
+  return <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed p-5 text-sm text-text-subtle">{props.icon}{props.text}</div>;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -816,6 +1034,9 @@ function formatCurrency(lead: { valueAmount?: string | null; valueCurrency?: str
   if (!lead.valueAmount) return "-";
   try { return `${Number(lead.valueAmount).toLocaleString("pt-BR", { style: "currency", currency: lead.valueCurrency ?? "BRL" })}`; } catch { return `${lead.valueAmount} ${lead.valueCurrency ?? ""}`; }
 }
+
+function formatDateTime(value?: string | null) { return value ? new Date(value).toLocaleString() : "-"; }
+function localSchedule(value?: string | null) { if (!value) return ""; const date = new Date(value); return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); }
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 function shortId(id?: string | null) { return id ? id.slice(0, 8) : "-"; }

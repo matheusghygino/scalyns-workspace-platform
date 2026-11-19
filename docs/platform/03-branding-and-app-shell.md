@@ -79,6 +79,18 @@ Conteúdo:
 
 Apps podem estender o design system, mas devem manter consistência visual.
 
+### Implementação compartilhada atual
+
+O padrão operacional atual do CRM foi extraído para `AppShell`, em `packages/ui/src/app-shell.tsx`. O shell recebe os grupos/destinos, textos, contexto de empresa, atalhos mobile e rodapé de cada aplicativo; regras de domínio e permissões continuam nos consumidores e na API.
+
+CRM, ERP e Workspace utilizam essa implementação. Ela preserva a sidebar recolhível de 256/80 px, o breakpoint de 1024 px, header mobile, overlay com foco contido, navegação inferior e rolagem independente do conteúdo. No desktop, o cabeçalho de página é apresentado pelo conteúdo; a topbar global não é obrigatória.
+
+Os temas claro/escuro/sistema usam `packages/ui/src/theme.ts`, com compatibilidade da preferência legada do CRM. Alertas e badges possuem cores semânticas para os dois temas, sem depender do CSS privado de um app.
+
+Tema e idioma também podem ser salvos na conta (`GET/PATCH /account/preferences`) e são aplicados em Workspace, CRM e ERP após o login. O botão de tema e o seletor de idioma do rodapé usam `AppearanceFooterControls`, compartilhado pelos três produtos. Detalhes do modelo de acesso por aplicativo e da administração compartilhada: [Acesso, aplicativos e administração](./workspace-access-and-apps.md).
+
+Referências: [entrega da fundação visual](./workspace-ui-foundation.md) e [planejamento de evolução](../product/erp-workspace-evolution-plan.md).
+
 ---
 
 ## Branding

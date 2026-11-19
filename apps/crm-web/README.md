@@ -33,7 +33,8 @@ Current pages in `src/pages`:
 - `people-page.tsx`: internal people/team management area.
 - `pipeline-page.tsx`: pipeline management, Kanban/list views, lead CRUD, CSV import/export, lead detail modal.
 - `activities-page.tsx`: activity/task CRUD, calendar/list views, activity types/tags.
-- `email-page.tsx`: SMTP/IMAP accounts, inbox, messages, templates, campaigns.
+- `email-accounts-page.tsx`: SMTP/IMAP accounts, inbox and 1:1 email compose.
+- `email-marketing-page.tsx`: templates, campaign builder, audience selection and campaign analytics.
 - `automations-page.tsx`: visual automation builder and workflow list.
 - `settings-page.tsx`: workspace settings, users, teams, roles, visibility, pipelines, custom fields, integrations pointers.
 - `connectors-page.tsx`: connector registry/config UI, OAuth initiation, sync/remove actions.

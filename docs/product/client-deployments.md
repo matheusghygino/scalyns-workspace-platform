@@ -9,6 +9,7 @@ Each customer has:
 - Dedicated Postgres container and volume.
 - Dedicated API container.
 - Dedicated CRM web container.
+- Dedicated worker container (same API image; runs Jobber/Calendar/Email schedulers).
 - Dedicated domain/subdomain.
 - Dedicated `.env` secrets.
 
@@ -17,15 +18,15 @@ All deployments use Traefik on the external network `edge`.
 ## Current Image Version
 
 ```text
-matheushygino/scalyns-api:v0.2.6
-matheushygino/scalyns-crm-web:v0.2.6
+matheushygino/scalyns-api:v1.6.1
+matheushygino/scalyns-crm-web:v1.6.1
 ```
 
 Latest published manifests:
 
 ```text
-API: sha256:e7525814f28202e5581ef325444e05a711be8fb850476214ed261d828cdaec1e
-CRM web: sha256:6ae15613813433cd2e5598718abea34fae200867cb5e70e4dd88943cb3a063eb
+API: sha256:5537aea79d3fe8f8fcca51dff71749124c3067bc6e5d609c69a3340a8e0ea75e
+CRM web: sha256:f6d709709c94c33d72117d3a25a1caee87fe35d9596db30f0afea94921a964dd
 ```
 
 ## Environments
@@ -66,15 +67,17 @@ Containers:
 - scalyns_crm_web_eb
 ```
 
-### Scalyns Demo
+### Scalyns Demo (self-service)
 
 ```text
 URL: https://demo.scalyns.cloud
-Workspace: CRM Scalyns
-Owner: Matheus Hygino <matheus.hygino@scalyns.com>
+Type: self-service demo sandbox (no owner account; each visitor gets a disposable 1-hour
+      workspace seeded with mock data, removed automatically by the worker)
+Stack: deploy/demo-crm/ (docker-compose.yml + .env, see its README)
 Containers:
 - scalyns_postgres_demo
 - scalyns_api_demo
+- scalyns_worker_demo
 - scalyns_crm_web_demo
 ```
 
@@ -95,6 +98,7 @@ Each deployment needs:
 POSTGRES_PASSWORD=<generated>
 CSRF_SECRET=<generated>
 SECRETS_ENCRYPTION_KEY=<generated>
+INTERNAL_JOB_TOKEN=<generated>
 PLATFORM_SMTP_HOST=email.contrap.org
 PLATFORM_SMTP_PORT=587
 PLATFORM_SMTP_SECURE=false
@@ -130,6 +134,13 @@ docker compose pull
 docker compose up -d
 docker logs --tail 100 scalyns_api_<slug>
 curl https://<domain>/api/health
+```
+
+After upgrading, confirm the served bundle changed (the demo and the client stacks must run the same
+image; on the VPS use `sh deploy/upgrade-crm-web.sh <tag>` to upgrade all stacks in one pass):
+
+```bash
+curl -s https://<domain>/ | grep -o 'assets/index-[^"]*'
 ```
 
 ## Backup Requirement

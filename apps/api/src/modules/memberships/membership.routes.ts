@@ -1,6 +1,7 @@
 import { requirePermission } from "../../shared/http/middleware.js";
 import { readJson, type Router } from "../../shared/http/router.js";
-import { listMemberships, updateMembership } from "./membership.service.js";
+import { updateMembershipAppsSchema } from "../workspaces/workspace.validators.js";
+import { listMemberships, updateMembership, updateMembershipApps } from "./membership.service.js";
 import { updateMembershipSchema } from "./membership.validators.js";
 
 export function registerMembershipRoutes(router: Router): void {
@@ -18,5 +19,14 @@ export function registerMembershipRoutes(router: Router): void {
         userId: context.auth!.user.id,
       }),
     };
+  });
+
+  router.add("PATCH", "/memberships/:id/apps", async (context) => {
+    await requirePermission(context, "memberships.update.workspace");
+    const input = updateMembershipAppsSchema.parse(await readJson(context.request));
+    return updateMembershipApps(context.db, context.workspace!.id, context.params.id!, input, {
+      membershipId: context.workspace!.membership.id,
+      userId: context.auth!.user.id,
+    });
   });
 }

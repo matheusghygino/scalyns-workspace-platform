@@ -116,10 +116,11 @@ function MovementForm(props: { onClose: () => void; onSaved: () => void; workspa
   useEffect(() => {
     async function load() {
       try {
-        const response = await fetchJson("/erp/items?limit=200", { workspaceId: props.workspaceId });
+        const response = await fetchJson("/erp/items?limit=100", { workspaceId: props.workspaceId });
         const payload = await response.json();
-        if (response.ok) setItems(payload.items ?? []);
-      } catch { /* ignore */ }
+        if (!response.ok) throw new Error(t("erp.inventory.movement_required"));
+        setItems((payload.items ?? []).filter((item: { itemType: string; trackInventory: boolean }) => item.itemType === "product" && item.trackInventory));
+      } catch { setError(t("erp.inventory.no_products_description")); }
     }
     void load();
   }, [props.workspaceId]);

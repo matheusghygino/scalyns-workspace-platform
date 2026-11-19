@@ -13,3 +13,9 @@ yarn-debug.log*
 yarn-error.log*
 .DS_Store
 Thumbs.db
+
+# Local release artifacts and session dumps
+*.tar
+*.tar.json
+todas_as_sessoes.json
+codigo_recuperado.txt

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 import { organizations } from "./organizations.js";
 import { workspaceMemberships } from "./workspace-memberships.js";
@@ -27,6 +27,7 @@ export const contacts = pgTable(
     archivedAt: timestamp("archived_at", { withTimezone: true }),
   },
   (table) => ({
+    workspaceIdentity: uniqueIndex("contacts_workspace_id_unique").on(table.workspaceId, table.id),
     workspaceArchivedIndex: index("contacts_workspace_id_archived_at_index").on(table.workspaceId, table.archivedAt),
     workspaceEmailIndex: index("contacts_workspace_id_primary_email_index").on(table.workspaceId, table.primaryEmail),
     workspaceNameIndex: index("contacts_workspace_id_full_name_index").on(table.workspaceId, table.fullName),

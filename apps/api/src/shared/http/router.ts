@@ -6,6 +6,7 @@ import type { RequestContext } from "./context.js";
 import type { ApiEnv } from "../env.js";
 import type { Logger } from "../logger.js";
 import type { db } from "@scalyns/db";
+import { assertDemoRoute } from "../../modules/demo/demo.policy.js";
 
 type Handler = (context: RequestContext) => Promise<unknown> | unknown;
 
@@ -48,6 +49,7 @@ export class Router {
     }
 
     try {
+      if (options.env.demoMode) assertDemoRoute(request.method ?? "GET", url.pathname, options.env.demoApp);
       const result = await route.handler({
         db: options.db,
         env: options.env,
@@ -122,7 +124,7 @@ export function sendJson(response: ServerResponse, status: number, payload: unkn
 
 function handleError(response: ServerResponse, error: unknown, logger: Logger) {
   if (error instanceof ApiError) {
-    sendJson(response, error.status, { error: error.code, message: error.message });
+    sendJson(response, error.status, { error: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) });
     return;
   }
 
@@ -131,6 +133,16 @@ function handleError(response: ServerResponse, error: unknown, logger: Logger) {
     return;
   }
 
+  if (isMissingDatabaseColumnError(error)) {
+    logger.error("Database schema is out of date", error);
+    sendJson(response, 503, { error: "database_schema_out_of_date", message: "database_schema_out_of_date" });
+    return;
+  }
+
   logger.error("Unhandled API error", error);
   sendJson(response, 500, { error: "internal_server_error" });
+}
+
+function isMissingDatabaseColumnError(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === "42703");
 }

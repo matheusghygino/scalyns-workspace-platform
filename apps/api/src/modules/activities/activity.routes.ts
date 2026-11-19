@@ -1,22 +1,32 @@
 import { requirePermission, requireWorkspace } from "../../shared/http/middleware.js";
 import { readJson, type Router } from "../../shared/http/router.js";
 import { requireActivityPermission } from "../../shared/rbac/activity-scope.js";
-import { archiveActivity, archiveActivityType, completeActivity, createActivity, createActivityTagRecord, createActivityType, getActivity, getActivityTypes, listActivities, listActivityTags, listCalendarActivities, reopenActivity, updateActivity, updateActivityType } from "./activity.service.js";
-import { calendarActivitiesQuerySchema, createActivitySchema, createActivityTagSchema, createActivityTypeSchema, listActivitiesQuerySchema, updateActivitySchema, updateActivityTypeSchema } from "./activity.validators.js";
+import { activityOptions, archiveActivity, archiveActivityType, assignActivity, cancelActivity, completeActivity, createActivity, createActivityTagRecord, createActivityType, getActivity, getActivityTypes, listActivities, listActivityTags, listCalendarActivities, reopenActivity, updateActivity, updateActivityType } from "./activity.service.js";
+import { assignActivitySchema, calendarActivitiesQuerySchema, createActivitySchema, createActivityTagSchema, createActivityTypeSchema, listActivitiesQuerySchema, updateActivitySchema, updateActivityTypeSchema } from "./activity.validators.js";
 
 export function registerActivityRoutes(router: Router): void {
   router.add("GET", "/activities", async (context) => {
     await requireWorkspace(context);
     const scope = await requireActivityPermission(context, "read");
     const filters = listActivitiesQuerySchema.parse(Object.fromEntries(context.url.searchParams));
-    return { activities: await listActivities(context.db, { filters, membershipId: context.workspace!.membership.id, scope, workspaceId: context.workspace!.id }) };
+    return listActivities(context.db, { filters, membershipId: context.workspace!.membership.id, scope, workspaceId: context.workspace!.id });
   });
 
   router.add("GET", "/activities/calendar", async (context) => {
     await requireWorkspace(context);
     const scope = await requireActivityPermission(context, "read");
     const filters = calendarActivitiesQuerySchema.parse(Object.fromEntries(context.url.searchParams));
-    return { activities: await listCalendarActivities(context.db, { filters, membershipId: context.workspace!.membership.id, scope, workspaceId: context.workspace!.id }) };
+    return listCalendarActivities(context.db, { filters, membershipId: context.workspace!.membership.id, scope, workspaceId: context.workspace!.id });
+  });
+
+  router.add("GET", "/activities/options", async (context) => {
+    await requireWorkspace(context); await requireActivityPermission(context, "read");
+    return activityOptions(context.db, { membershipId: context.workspace!.membership.id, userId: context.auth!.user.id, workspaceId: context.workspace!.id });
+  });
+  router.add("GET", "/activities/reminders", async (context) => {
+    await requireWorkspace(context); const scope = await requireActivityPermission(context, "read");
+    const filters = listActivitiesQuerySchema.parse({ limit: context.url.searchParams.get("limit") ?? 200, offset: context.url.searchParams.get("offset") ?? 0 });
+    return listActivities(context.db, { filters, membershipId: context.workspace!.membership.id, scope, workspaceId: context.workspace!.id, remindersOnly: true });
   });
 
   router.add("POST", "/activities", async (context) => {
@@ -55,6 +65,15 @@ export function registerActivityRoutes(router: Router): void {
     await requireWorkspace(context);
     const scope = await requireActivityPermission(context, "complete");
     return { activity: await reopenActivity(context.db, context.params.id!, { membershipId: context.workspace!.membership.id, scope, userId: context.auth!.user.id, workspaceId: context.workspace!.id }) };
+  });
+
+  router.add("POST", "/activities/:id/cancel", async (context) => {
+    await requireWorkspace(context); const scope = await requireActivityPermission(context, "complete");
+    return { activity: await cancelActivity(context.db, context.params.id!, { membershipId: context.workspace!.membership.id, scope, userId: context.auth!.user.id, workspaceId: context.workspace!.id }) };
+  });
+  router.add("POST", "/activities/:id/assign", async (context) => {
+    await requireWorkspace(context); const scope = await requireActivityPermission(context, "assign");
+    return { activity: await assignActivity(context.db, context.params.id!, assignActivitySchema.parse(await readJson(context.request)), { membershipId: context.workspace!.membership.id, scope, userId: context.auth!.user.id, workspaceId: context.workspace!.id }) };
   });
 
   router.add("GET", "/activity-types", async (context) => {
@@ -101,5 +120,5 @@ async function relatedActivities(context: Parameters<Parameters<Router["add"]>[2
   await requireWorkspace(context);
   const scope = await requireActivityPermission(context, "read");
   const filters = listActivitiesQuerySchema.parse({ ...Object.fromEntries(context.url.searchParams), ...relation });
-  return { activities: await listActivities(context.db, { filters, membershipId: context.workspace!.membership.id, scope, workspaceId: context.workspace!.id }) };
+  return listActivities(context.db, { filters, membershipId: context.workspace!.membership.id, scope, workspaceId: context.workspace!.id });
 }

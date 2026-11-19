@@ -6,3 +6,128 @@ body {
   margin: 0;
   min-width: 320px;
 }
+
+/*
+ * Dark theme refinements.
+ * Neutral surfaces and typography already use design tokens; these rules cover
+ * the remaining soft accent palettes (chips, alerts, badges, hazard borders)
+ * that read too bright on dark backgrounds.
+ */
+.dark .bg-red-50 { background-color: #450a0a; }
+.dark .bg-red-100 { background-color: #7f1d1d; }
+.dark .border-red-200 { border-color: #7f1d1d; }
+.dark .border-red-100 { border-color: #7f1d1d; }
+.dark .text-red-600 { color: #f87171; }
+.dark .text-red-700 { color: #fca5a5; }
+.dark .text-red-800 { color: #fecaca; }
+
+.dark .bg-amber-50 { background-color: #451a03; }
+.dark .bg-amber-100 { background-color: #78350f; }
+.dark .border-amber-200 { border-color: #92400e; }
+.dark .border-amber-100 { border-color: #92400e; }
+.dark .text-amber-600 { color: #fbbf24; }
+.dark .text-amber-700 { color: #fcd34d; }
+.dark .text-amber-800 { color: #fde68a; }
+
+.dark .bg-emerald-50,
+.dark .bg-green-50 { background-color: #052e16; }
+.dark .bg-emerald-100,
+.dark .bg-green-100 { background-color: #064e3b; }
+.dark .border-emerald-200,
+.dark .border-green-200 { border-color: #065f46; }
+.dark .border-emerald-100,
+.dark .border-green-100 { border-color: #065f46; }
+.dark .text-emerald-600,
+.dark .text-green-600 { color: #34d399; }
+.dark .text-emerald-700,
+.dark .text-green-700 { color: #6ee7b7; }
+.dark .text-emerald-800,
+.dark .text-green-800 { color: #a7f3d0; }
+
+.dark .bg-sky-50 { background-color: #082f49; }
+.dark .bg-sky-100 { background-color: #0c4a6e; }
+.dark .border-sky-200 { border-color: #075985; }
+.dark .border-sky-100 { border-color: #075985; }
+.dark .text-sky-600 { color: #38bdf8; }
+.dark .text-sky-700 { color: #7dd3fc; }
+.dark .text-sky-800 { color: #bae6fd; }
+
+.dark .bg-blue-50 { background-color: #172554; }
+.dark .bg-blue-100 { background-color: #1e3a8a; }
+.dark .border-blue-200 { border-color: #1d4ed8; }
+.dark .border-blue-100 { border-color: #1d4ed8; }
+.dark .text-blue-600 { color: #60a5fa; }
+.dark .text-blue-700 { color: #93c5fd; }
+.dark .text-blue-800 { color: #bfdbfe; }
+
+.dark .bg-violet-50,
+.dark .bg-purple-50 { background-color: #2e1065; }
+.dark .bg-violet-100,
+.dark .bg-purple-100 { background-color: #4c1d95; }
+.dark .border-violet-200,
+.dark .border-purple-200 { border-color: #5b21b6; }
+.dark .border-violet-100,
+.dark .border-purple-100 { border-color: #5b21b6; }
+.dark .text-violet-600,
+.dark .text-purple-600 { color: #a78bfa; }
+.dark .text-violet-700,
+.dark .text-purple-700 { color: #c4b5fd; }
+.dark .text-violet-800,
+.dark .text-purple-800 { color: #ddd6fe; }
+
+.dark .bg-indigo-50 { background-color: #1e1b4b; }
+.dark .bg-indigo-100 { background-color: #312e81; }
+.dark .border-indigo-200 { border-color: #3730a3; }
+.dark .text-indigo-600 { color: #818cf8; }
+.dark .text-indigo-700 { color: #a5b4fc; }
+.dark .text-indigo-800 { color: #c7d2fe; }
+
+.dark .bg-fuchsia-50,
+.dark .bg-pink-50 { background-color: #500724; }
+.dark .bg-fuchsia-100,
+.dark .bg-pink-100 { background-color: #831843; }
+.dark .border-fuchsia-200,
+.dark .border-pink-200 { border-color: #9d174d; }
+.dark .text-fuchsia-600,
+.dark .text-pink-600 { color: #f472b6; }
+.dark .text-fuchsia-700,
+.dark .text-pink-700 { color: #f9a8d4; }
+.dark .text-fuchsia-800,
+.dark .text-pink-800 { color: #fbcfe8; }
+
+.dark .bg-rose-50 { background-color: #4c0519; }
+.dark .bg-rose-100 { background-color: #881337; }
+.dark .border-rose-200 { border-color: #9f1239; }
+.dark .text-rose-600 { color: #fb7185; }
+.dark .text-rose-700 { color: #fda4af; }
+.dark .text-rose-800 { color: #fecdd3; }
+
+.dark .bg-orange-50 { background-color: #431407; }
+.dark .bg-orange-100 { background-color: #7c2d12; }
+.dark .border-orange-200 { border-color: #9a3412; }
+.dark .text-orange-600 { color: #fb923c; }
+.dark .text-orange-700 { color: #fdba74; }
+.dark .text-orange-800 { color: #fed7aa; }
+
+.dark .bg-cyan-50 { background-color: #083344; }
+.dark .bg-cyan-100 { background-color: #155e75; }
+.dark .border-cyan-200 { border-color: #155e75; }
+.dark .text-cyan-600 { color: #22d3ee; }
+.dark .text-cyan-700 { color: #67e8f9; }
+.dark .text-cyan-800 { color: #a5f3fc; }
+
+.dark .bg-teal-50 { background-color: #042f2e; }
+.dark .bg-teal-100 { background-color: #134e4a; }
+.dark .border-teal-200 { border-color: #115e59; }
+.dark .text-teal-600 { color: #2dd4bf; }
+.dark .text-teal-700 { color: #5eead4; }
+.dark .text-teal-800 { color: #99f6e4; }
+
+/* Primary action buttons keep their blue tone in dark mode. */
+.dark .border-slate-950,
+.dark .border-slate-900,
+.dark .border-slate-800 { border-color: var(--scalyns-action-hover); }
+
+.dark .ring-slate-950 { --tw-ring-color: var(--scalyns-action-hover); }
+.dark .hover\:bg-red-50:hover { background-color: #450a0a; }
+.crm-chart-bar { fill: var(--scalyns-action); }

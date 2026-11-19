@@ -1,21 +1,24 @@
 {
   "name": "@scalyns/erp-web",
-  "version": "0.0.0",
+  "version": "1.10.0-rc.2",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3002",
     "build": "vite build",
     "lint": "eslint .",
+    "test": "tsx --test src/erp-location.test.ts src/pages/item-form-model.test.ts src/pages/expense-form-model.test.ts src/pages/dashboard/dashboard-model.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "clean": "rimraf dist .turbo"
   },
   "dependencies": {
     "@scalyns/design-tokens": "workspace:*",
+    "@scalyns/erp-domain": "workspace:*",
     "@scalyns/sdk": "workspace:*",
     "@scalyns/ui": "workspace:*",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "recharts": "^3.8.1"
   },
   "devDependencies": {
     "@scalyns/config-tailwind": "workspace:*"

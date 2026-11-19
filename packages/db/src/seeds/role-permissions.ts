@@ -1,12 +1,12 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 
 import type { DbClient } from "../client.js";
-import { permissions, rolePermissions, roles } from "../schema/index.js";
+import { permissions, rolePermissions, roles, workspaces } from "../schema/index.js";
 import { corePermissions } from "./core-permissions.js";
 
 const allPermissionKeys = corePermissions.map((permission) => permission.key);
 
-const rolePermissionKeys: Record<string, readonly string[]> = {
+const baseRolePermissionKeys: Record<string, readonly string[]> = {
   owner: allPermissionKeys,
   admin: allPermissionKeys.filter((key) => key !== "workspace.delete.workspace"),
   manager: [
@@ -34,6 +34,13 @@ const rolePermissionKeys: Record<string, readonly string[]> = {
     "activities.update.team",
     "activities.complete.team",
     "activities.delete.team",
+    "work_requests.create.workspace",
+    "work_requests.read.team",
+    "work_requests.update.team",
+    "work_requests.assign.team",
+    "work_requests.complete.team",
+    "work_requests.archive.team",
+    "work_requests.manage_categories.workspace",
     "analytics.view.team",
     "automations.read.workspace",
     "automations.manage.workspace",
@@ -46,7 +53,15 @@ const rolePermissionKeys: Record<string, readonly string[]> = {
     "email.campaigns.read.workspace",
     "email.campaigns.manage.workspace",
     "email.campaigns.send.workspace",
+    "email.sequences.read.workspace",
+    "email.sequences.manage.workspace",
+    "email.sequences.send.workspace",
     "email.analytics.read.workspace",
+    "sms.templates.read.workspace",
+    "sms.templates.manage.workspace",
+    "sms.campaigns.read.workspace",
+    "sms.campaigns.manage.workspace",
+    "sms.campaigns.send.workspace",
     "people.create",
     "people.read.team",
     "people.update.team",
@@ -90,11 +105,19 @@ const rolePermissionKeys: Record<string, readonly string[]> = {
     "activities.update.self",
     "activities.complete.self",
     "activities.delete.self",
+    "work_requests.create.workspace",
+    "work_requests.read.self",
+    "work_requests.update.self",
+    "work_requests.assign.self",
+    "work_requests.complete.self",
+    "work_requests.archive.self",
     "analytics.view.self",
     "email.accounts.manage.self",
     "email.inbox.read.self",
     "email.messages.send.self",
     "email.templates.read.workspace",
+    "email.sequences.read.workspace",
+    "sms.templates.read.workspace",
     "people.read.self",
     "people.update.self",
     "app.access.crm.workspace",
@@ -107,8 +130,24 @@ const rolePermissionKeys: Record<string, readonly string[]> = {
     "erp.record_payment",
     "erp.manage_expenses",
   ],
-  viewer: ["workspace.read.workspace", "teams.read.workspace", "settings.read.workspace", "contacts.read.workspace", "leads.read.workspace", "pipelines.read.workspace", "activities.read.workspace", "analytics.view.workspace", "automations.read.workspace", "email.templates.read.workspace", "email.campaigns.read.workspace", "email.analytics.read.workspace", "people.read.workspace", "people.view_analytics", "app.access.crm.workspace", "app.access.erp.workspace", "erp.view.workspace"],
+  viewer: ["workspace.read.workspace", "teams.read.workspace", "settings.read.workspace", "contacts.read.workspace", "leads.read.workspace", "pipelines.read.workspace", "activities.read.workspace", "work_requests.read.workspace", "analytics.view.workspace", "automations.read.workspace", "email.templates.read.workspace", "email.campaigns.read.workspace", "email.sequences.read.workspace", "email.analytics.read.workspace", "sms.templates.read.workspace", "sms.campaigns.read.workspace", "people.read.workspace", "people.view_analytics", "app.access.crm.workspace", "app.access.erp.workspace", "erp.view.workspace"],
 };
+
+// Shared by seeds AND workspace bootstrap; scopes never confer administrative identity.
+export const rolePermissionKeys: Record<string, readonly string[]> = Object.fromEntries(
+  Object.entries(baseRolePermissionKeys).map(([role, keys]) => {
+    if (role === "owner" || role === "admin") return [role, keys];
+    const filtered = keys.filter((key) => !/^(memberships\.|teams\.|roles\.|settings\.)/.test(key) && key !== "work_requests.manage_categories.workspace" && key !== "pipelines.manage_stages.workspace");
+    const aiKeys = role === "viewer" ? ["ai.analyses.read"] : ["ai.analyses.read", "ai.analyses.run", "ai.analyses.apply"];
+    if (role !== "member" && role !== "manager") return [role, [...filtered, ...aiKeys, "assistant.use.workspace"]];
+    const resourceKeys = ["self", "team"].flatMap((scope) => [
+      ...["read", "create", "update", "archive", "manage_stages"].map((action) => `pipelines.${action}.${scope}`),
+      ...["read", "create", "update", "archive"].map((action) => `work_request_boards.${action}.${scope}`),
+      `leads.create.${scope}`, `leads.assign.${scope}`, `work_requests.create.${scope}`,
+    ]);
+    return [role, [...new Set([...filtered, ...resourceKeys, ...aiKeys, "assistant.use.workspace"])]];
+  }),
+);
 
 export async function seedRolePermissions(db: DbClient): Promise<void> {
   const seededRoles = await db.select().from(roles).where(eq(roles.isSystem, true));
@@ -130,4 +169,19 @@ export async function seedRolePermissions(db: DbClient): Promise<void> {
   }
 
   await db.insert(rolePermissions).values(values).onConflictDoNothing();
+}
+
+/** Adds newly introduced permissions to existing workspace roles without removing custom revocations. */
+export async function seedWorkspaceRolePermissions(db: DbClient): Promise<void> {
+  const seededPermissions = await db.select().from(permissions);
+  const permissionIdsByKey = new Map(seededPermissions.map((permission) => [permission.key, permission.id]));
+  const workspaceRows = await db.select({ id: workspaces.id }).from(workspaces).where(isNull(workspaces.archivedAt));
+  for (const workspace of workspaceRows) {
+    const workspaceRoles = await db.select().from(roles).where(and(eq(roles.workspaceId, workspace.id), eq(roles.isSystem, true)));
+    const values = workspaceRoles.flatMap((role) => (rolePermissionKeys[role.key] ?? []).flatMap((permissionKey) => {
+      const permissionId = permissionIdsByKey.get(permissionKey);
+      return permissionId ? [{ roleId: role.id, permissionId }] : [];
+    }));
+    if (values.length) await db.insert(rolePermissions).values(values).onConflictDoNothing();
+  }
 }

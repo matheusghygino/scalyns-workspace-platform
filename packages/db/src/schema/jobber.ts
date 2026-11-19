@@ -1,7 +1,8 @@
-import { index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { index, integer, jsonb, numeric, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 import { connectorConfigs } from "./connectors.js";
 import { workspaces } from "./workspaces.js";
+import { integrationJobs } from "./integration-runtime.js";
 
 const jobberBaseColumns = {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -53,6 +54,8 @@ export const jobberJobs = pgTable("jobber_jobs", {
   jobStatus: text("job_status"),
   jobType: text("job_type"),
   total: text("total"),
+  totalAmount: numeric("total_amount", { precision: 14, scale: 2 }),
+  currency: text("currency"),
   clientJobberId: text("client_jobber_id"),
   clientName: text("client_name"),
   startAt: timestamp("start_at", { withTimezone: true }),
@@ -129,4 +132,45 @@ export const jobberCrmLinks = pgTable("jobber_crm_links", {
 }, (table) => ({
   jobberUnique: uniqueIndex("jobber_crm_links_jobber_unique").on(table.connectorConfigId, table.jobberEntity, table.jobberId, table.crmEntity),
   crmIndex: index("jobber_crm_links_crm_index").on(table.workspaceId, table.crmEntity, table.crmId),
+}));
+
+export const jobberSyncRuns = pgTable("jobber_sync_runs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  connectorConfigId: uuid("connector_config_id").notNull().references(() => connectorConfigs.id, { onDelete: "cascade" }),
+  trigger: text("trigger").default("manual").notNull(),
+  integrationJobId: uuid("integration_job_id").references(() => integrationJobs.id, { onDelete: "set null" }),
+  integrationAttempt: integer("integration_attempt"),
+  status: text("status").default("running").notNull(),
+  accountJobberId: text("account_jobber_id"),
+  fetchedCounts: jsonb("fetched_counts").$type<Record<string, number>>().default({}).notNull(),
+  projectionSummary: jsonb("projection_summary").$type<Record<string, number>>().default({}).notNull(),
+  errors: jsonb("errors").$type<Record<string, string>>().default({}).notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  connectorStartedIndex: index("jobber_sync_runs_connector_started_index").on(table.connectorConfigId, table.startedAt),
+  workspaceStatusIndex: index("jobber_sync_runs_workspace_status_index").on(table.workspaceId, table.status),
+}));
+
+export const jobberCrmOperations = pgTable("jobber_crm_operations", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  connectorConfigId: uuid("connector_config_id").notNull().references(() => connectorConfigs.id, { onDelete: "cascade" }),
+  jobberEntity: text("jobber_entity").notNull(),
+  jobberId: text("jobber_id").notNull(),
+  operation: text("operation").notNull(),
+  status: text("status").default("pending").notNull(),
+  attempts: integer("attempts").default(0).notNull(),
+  crmEntity: text("crm_entity"),
+  crmId: uuid("crm_id"),
+  lastError: text("last_error"),
+  metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}).notNull(),
+  processedAt: timestamp("processed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  operationUnique: uniqueIndex("jobber_crm_operations_unique").on(table.connectorConfigId, table.jobberEntity, table.jobberId, table.operation),
+  workspaceStatusIndex: index("jobber_crm_operations_workspace_status_index").on(table.workspaceId, table.status),
 }));

@@ -5,7 +5,8 @@ const prefix = "enc:v1:";
 export function encryptSecret(value: string | null | undefined, key: string | undefined): string | undefined {
   if (!value) return value ?? undefined;
   key = key ?? process.env.SECRETS_ENCRYPTION_KEY;
-  if (!key || value.startsWith(prefix)) return value;
+  if (!key) throw new Error("secrets_encryption_key_required");
+  if (value.startsWith(prefix)) return value;
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", normalizeKey(key), iv);
   const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);

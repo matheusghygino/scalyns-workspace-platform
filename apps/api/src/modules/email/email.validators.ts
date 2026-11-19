@@ -25,6 +25,12 @@ export const createEmailAccountSchema = z.object({
 
 export const updateEmailAccountSchema = createEmailAccountSchema.partial();
 
+export const createScalynsPostalAccountSchema = z.object({
+  displayName: z.string().min(1).optional(),
+  email: z.string().email().transform((value) => value.toLowerCase()),
+  replyTo: z.string().email().optional(),
+});
+
 export const sendEmailSchema = z.object({
   accountId: z.string().uuid(),
   bcc: z.array(recipientSchema).default([]),
@@ -50,8 +56,12 @@ export const listThreadsQuerySchema = z.object({
 export const updateMessageReadSchema = z.object({ read: z.boolean() });
 
 export const createTemplateSchema = z.object({
+  designJson: z.record(z.unknown()).optional(),
+  editorType: z.enum(["visual", "code", "text"]).default("code"),
+  folderName: z.string().optional(),
   htmlBody: z.string().optional(),
   name: z.string().min(1),
+  previewText: z.string().optional(),
   status: z.enum(["draft", "active", "archived"]).default("draft"),
   subject: z.string().min(1),
   textBody: z.string().optional(),
@@ -61,10 +71,13 @@ export const createTemplateSchema = z.object({
 export const updateTemplateSchema = createTemplateSchema.partial();
 
 export const campaignSegmentSchema = z.object({
+  allContacts: z.boolean().default(false),
+  allLeads: z.boolean().default(false),
   contactIds: z.array(z.string().uuid()).default([]),
   contactTags: z.array(z.string()).default([]),
   leadIds: z.array(z.string().uuid()).default([]),
   leadTags: z.array(z.string()).default([]),
+  manualRecipients: z.array(recipientSchema).default([]),
   ownerMembershipId: z.string().uuid().optional(),
   pipelineId: z.string().uuid().optional(),
   stageId: z.string().uuid().optional(),
@@ -83,8 +96,36 @@ export const createCampaignSchema = z.object({
 
 export const updateCampaignSchema = createCampaignSchema.partial();
 
+export const campaignEstimateSchema = z.object({
+  segmentConfig: campaignSegmentSchema,
+});
+
+export const campaignPreviewSchema = z.object({
+  email: z.string().email().optional(),
+  name: z.string().optional(),
+});
+
+export const campaignTestSchema = z.object({
+  email: z.string().email().transform((value) => value.toLowerCase()),
+  name: z.string().optional(),
+});
+
 export const runJobsSchema = z.object({ limit: z.coerce.number().int().positive().max(100).default(25) });
 
+export const marketingOverviewQuerySchema = z.object({
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+});
+
+export const suppressionsQuerySchema = z.object({
+  limit: z.coerce.number().int().positive().max(200).default(50),
+  search: z.string().trim().max(200).optional(),
+});
+
 export type CreateEmailAccountInput = z.infer<typeof createEmailAccountSchema>;
+export type CreateScalynsPostalAccountInput = z.infer<typeof createScalynsPostalAccountSchema>;
 export type CreateCampaignInput = z.infer<typeof createCampaignSchema>;
+export type CampaignEstimateInput = z.infer<typeof campaignEstimateSchema>;
+export type CampaignPreviewInput = z.infer<typeof campaignPreviewSchema>;
+export type CampaignTestInput = z.infer<typeof campaignTestSchema>;
 export type SendEmailInput = z.infer<typeof sendEmailSchema>;

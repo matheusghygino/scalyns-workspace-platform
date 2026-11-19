@@ -1,0 +1,40 @@
+{
+  "created": "2026-10-29T01:06:56.213Z",
+  "platform": "linux/amd64",
+  "revision": "2889abddb0869815b5b2ea338e77772a01418f6e",
+  "sourceState": "working-tree",
+  "migration": "0047_communication_ai",
+  "images": [
+    {
+      "app": "crm-web",
+      "tag": "matheushygino/scalyns-crm-web:v1.11.0-rc.1",
+      "id": "sha256:7b71271bd951b24c6a61cb5d3c8fe64840ba57397e2cc6325c64e993dedb237e",
+      "registry": "docker.io",
+      "published": true,
+      "indexDigest": "sha256:7b71271bd951b24c6a61cb5d3c8fe64840ba57397e2cc6325c64e993dedb237e",
+      "platformDigest": "sha256:8e7ba48347dd8a7855565d43962f2d21a36534584a9298da8ce78d452f6dab58"
+    },
+    {
+      "app": "api",
+      "tag": "matheushygino/scalyns-api:v1.11.0-rc.1",
+      "id": "sha256:e30376c6fb384748be8cd1cab0797eb0cc25ddf06ce990aee9468fad45408f43",
+      "registry": "docker.io",
+      "published": true,
+      "indexDigest": "sha256:e30376c6fb384748be8cd1cab0797eb0cc25ddf06ce990aee9468fad45408f43",
+      "platformDigest": "sha256:9dd0dc44f0ad8172cf96fac48ab6a60fecd35fc4056e089f95cbf78717e2ea55"
+    },
+    {
+      "app": "platform-web",
+      "tag": "matheushygino/scalyns-platform-web:v1.9.0-rc.1",
+      "id": "sha256:d129c5750169630d1857859672e06a9dbb80ec6632b44d2611458d338e66b490",
+      "registry": "docker.io",
+      "published": true,
+      "indexDigest": "sha256:d129c5750169630d1857859672e06a9dbb80ec6632b44d2611458d338e66b490",
+      "platformDigest": "sha256:0682c85c10fe2733dec70b7e9fcebf70d506441a0a09c341306c66e61cf9ebfc"
+    }
+  ],
+  "archive": {
+    "path": "C:\\Users\\Matheus\\AppData\\Local\\Temp\\opencode\\scalyns-communication-ai-v1.11.0-rc.1-final.tar",
+    "sha256": "e8aa8ef235870e2d09a9452830e69d4e15eb7fd596c7227f4420e79422ecd6fd"
+  }
+}

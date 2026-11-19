@@ -1,6 +1,6 @@
 import { requirePermission } from "../../shared/http/middleware.js";
 import { readJson, type Router } from "../../shared/http/router.js";
-import { addTeamMember, createTeam, deleteTeam, listTeams, removeTeamMember, updateTeam } from "./team.service.js";
+import { addTeamMember, createTeam, deleteTeam, listTeamMembers, listTeams, removeTeamMember, updateTeam } from "./team.service.js";
 import { createTeamSchema, teamMemberSchema, updateTeamSchema } from "./team.validators.js";
 
 export function registerTeamRoutes(router: Router): void {
@@ -30,12 +30,17 @@ export function registerTeamRoutes(router: Router): void {
   router.add("POST", "/teams/:id/members", async (context) => {
     await requirePermission(context, "teams.manage_members.workspace");
     const input = teamMemberSchema.parse(await readJson(context.request));
-    return { teamMember: await addTeamMember(context.db, context.workspace!.id, context.params.id!, input) };
+    return { teamMember: await addTeamMember(context.db, context.workspace!.id, context.params.id!, input, { membershipId: context.workspace!.membership.id, userId: context.auth!.user.id }) };
+  });
+
+  router.add("GET", "/teams/:id/members", async (context) => {
+    await requirePermission(context, "teams.read.workspace");
+    return { teamMembers: await listTeamMembers(context.db, context.workspace!.id, context.params.id!) };
   });
 
   router.add("DELETE", "/teams/:id/members/:membershipId", async (context) => {
     await requirePermission(context, "teams.manage_members.workspace");
-    await removeTeamMember(context.db, context.workspace!.id, context.params.id!, context.params.membershipId!);
+    await removeTeamMember(context.db, context.workspace!.id, context.params.id!, context.params.membershipId!, { membershipId: context.workspace!.membership.id, userId: context.auth!.user.id });
     return { ok: true };
   });
 }

@@ -1,5 +1,6 @@
 import { displayName, fetchJson, formatTag, parseTag, t } from "@scalyns/sdk";
 import { FormEvent, useEffect, useRef, useState } from "react";
+import { eligibleAssignees, type CrmContainer, type CrmContext, type CrmMember } from "../components/crm-scope";
 
 interface StageRecord { color?: string | null; id: string; isProtected?: boolean; key: string; name: string; order: number; probability?: number | null; type: string }
 interface MemberRecord { membership: { id: string }; user: { email?: string | null; id: string; name?: string | null } }
@@ -14,6 +15,9 @@ interface Props {
   pipelineId: string;
   stages: StageRecord[];
   workspaceId: string;
+  pipeline?: CrmContainer;
+  context?: CrmContext;
+  directory?: CrmMember[];
 }
 
 export function LeadCreateModal(props: Props) {
@@ -67,8 +71,13 @@ export function LeadCreateModal(props: Props) {
   const [contactPostalCode, setContactPostalCode] = useState("");
 
   useEffect(() => {
+    if (props.directory) {
+      const eligible = props.context && props.pipeline ? eligibleAssignees(props.directory, props.pipeline, props.context) : props.directory;
+      setMembers(eligible.map((member) => ({ membership: { id: member.id }, user: { email: member.userEmail, id: member.userId, name: member.userName } })));
+      return;
+    }
     fetchJson("/memberships", { workspaceId: props.workspaceId }).then(async (r) => { if (r.ok) setMembers((await r.json()).memberships ?? []); }).catch(() => {});
-  }, [props.workspaceId]);
+  }, [props.workspaceId, props.directory, props.context, props.pipeline]);
 
   useEffect(() => {
     if (!contactSearch.trim()) { setContactResults([]); return; }
@@ -214,6 +223,7 @@ export function LeadCreateModal(props: Props) {
       primaryContactId: contactId || undefined,
       source: String(form.get("source") ?? "").trim() || undefined,
       stageId: selectedStageId,
+      scheduledAt: form.get("scheduledAt") ? new Date(String(form.get("scheduledAt"))).toISOString() : undefined,
       tags,
       title: String(form.get("title") ?? "").trim(),
       valueAmount: String(form.get("valueAmount") ?? "").trim() || undefined,
@@ -228,38 +238,38 @@ export function LeadCreateModal(props: Props) {
 
   return (
     <div ref={overlayRef} className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40" onClick={handleOverlayClick}>
-      <div className="flex h-[90vh] w-[92vw] overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="flex h-[90vh] w-[92vw] overflow-hidden rounded-2xl bg-surface-panel shadow-2xl">
         {/* Left column - Contact */}
-        <div className="flex w-80 shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-slate-50">
-          <div className="sticky top-0 border-b bg-white px-5 py-4">
-            <h2 className="text-sm font-semibold text-slate-900">{t("common.contact")}</h2>
+        <div className="flex w-80 shrink-0 flex-col overflow-y-auto border-r border-surface-border bg-surface-canvas">
+          <div className="sticky top-0 border-b bg-surface-panel px-5 py-4">
+            <h2 className="text-sm font-semibold text-text-primary">{t("common.contact")}</h2>
           </div>
           <div className="flex-1 space-y-4 p-5">
             <div className="flex gap-2">
-              <button className={`rounded-lg px-3 py-1.5 text-xs font-medium ${contactMode === "search" ? "bg-slate-900 text-white" : "border text-slate-600"}`} type="button" onClick={() => setContactMode("search")}>{t("common.search")}</button>
-              <button className={`rounded-lg px-3 py-1.5 text-xs font-medium ${contactMode === "create" ? "bg-slate-900 text-white" : "border text-slate-600"}`} type="button" onClick={() => setContactMode("create")}>{t("common.create")}</button>
+              <button className={`rounded-lg px-3 py-1.5 text-xs font-medium ${contactMode === "search" ? "bg-action text-white" : "border text-text-muted"}`} type="button" onClick={() => setContactMode("search")}>{t("common.search")}</button>
+              <button className={`rounded-lg px-3 py-1.5 text-xs font-medium ${contactMode === "create" ? "bg-action text-white" : "border text-text-muted"}`} type="button" onClick={() => setContactMode("create")}>{t("common.create")}</button>
             </div>
 
             {contactMode === "search" ? (
               <div>
                 <input className="w-full rounded-lg border px-3 py-2 text-sm" placeholder={t("common.search_contacts")} value={contactSearch} onChange={(e) => setContactSearch(e.target.value)} autoFocus />
                 {selectedContactId ? (
-                  <div className="mt-2 flex items-center justify-between rounded bg-white px-3 py-2 text-sm shadow-sm">
+                  <div className="mt-2 flex items-center justify-between rounded bg-surface-panel px-3 py-2 text-sm shadow-sm">
                     <span className="font-medium">{contactResults.find((c) => c.contact.id === selectedContactId)?.contact.firstName ?? "Selected"}</span>
                     <button className="text-xs text-red-600" type="button" onClick={() => setSelectedContactId("")}>{t("common.remove")}</button>
                   </div>
                 ) : (
                   <div>
                     {contactResults.length > 0 ? (
-                      <div className="mt-2 max-h-48 overflow-auto rounded-lg border bg-white shadow-sm">
+                      <div className="mt-2 max-h-48 overflow-auto rounded-lg border bg-surface-panel shadow-sm">
                         {contactResults.map((item) => (
-                          <button className="block w-full px-3 py-2 text-left text-sm hover:bg-slate-50" key={item.contact.id} type="button" onClick={() => setSelectedContactId(item.contact.id)}>
+                          <button className="block w-full px-3 py-2 text-left text-sm hover:bg-surface-canvas" key={item.contact.id} type="button" onClick={() => setSelectedContactId(item.contact.id)}>
                             {displayName(item.contact)}{item.contact.email ? ` · ${item.contact.email}` : ""}
                           </button>
                         ))}
                       </div>
                     ) : contactSearch.trim() ? (
-                      <div className="mt-2 text-center text-sm text-slate-400">
+                      <div className="mt-2 text-center text-sm text-text-subtle">
                         <p>{t("common.no_contacts_found")}</p>
                         <button className="mt-2 font-medium text-blue-600 hover:underline" type="button" onClick={() => { setFirstName(contactSearch.trim()); setContactSearch(""); setContactMode("create"); }}>+ {t("common.create")} "{contactSearch.trim()}"</button>
                       </div>
@@ -275,11 +285,11 @@ export function LeadCreateModal(props: Props) {
                 </div>
                 {/* Emails */}
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500">{t("common.email_plural")}</label>
+                  <label className="text-xs font-medium text-text-muted">{t("common.email_plural")}</label>
                   {contactEmails.map((item, i) => (
                     <div className="flex gap-1" key={i}>
                       <input className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm" placeholder="email@exemplo.com" value={item.email} onChange={(e) => { const next = [...contactEmails]; next[i] = { ...next[i]!, email: e.target.value }; setContactEmails(next); }} />
-                      <button className={`shrink-0 rounded px-2 text-xs ${item.isPrimary ? "bg-blue-100 text-blue-700" : "border text-slate-400"}`} type="button" onClick={() => setContactEmails(contactEmails.map((e, j) => ({ ...e, isPrimary: j === i })))}>{item.isPrimary ? "P" : "S"}</button>
+                      <button className={`shrink-0 rounded px-2 text-xs ${item.isPrimary ? "bg-blue-100 text-blue-700" : "border text-text-subtle"}`} type="button" onClick={() => setContactEmails(contactEmails.map((e, j) => ({ ...e, isPrimary: j === i })))}>{item.isPrimary ? "P" : "S"}</button>
                       <button className="shrink-0 text-xs text-red-500" type="button" onClick={() => setContactEmails(contactEmails.filter((_, j) => j !== i))}>x</button>
                     </div>
                   ))}
@@ -287,11 +297,11 @@ export function LeadCreateModal(props: Props) {
                 </div>
                 {/* Phones */}
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500">{t("common.phone_plural")}</label>
+                  <label className="text-xs font-medium text-text-muted">{t("common.phone_plural")}</label>
                   {contactPhones.map((item, i) => (
                     <div className="flex gap-1" key={i}>
                       <input className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm" placeholder="+55 11 99999-0000" value={item.phone} onChange={(e) => { const next = [...contactPhones]; next[i] = { ...next[i]!, phone: e.target.value }; setContactPhones(next); }} />
-                      <button className={`shrink-0 rounded px-2 text-xs ${item.isPrimary ? "bg-blue-100 text-blue-700" : "border text-slate-400"}`} type="button" onClick={() => setContactPhones(contactPhones.map((p, j) => ({ ...p, isPrimary: j === i })))}>{item.isPrimary ? "P" : "S"}</button>
+                      <button className={`shrink-0 rounded px-2 text-xs ${item.isPrimary ? "bg-blue-100 text-blue-700" : "border text-text-subtle"}`} type="button" onClick={() => setContactPhones(contactPhones.map((p, j) => ({ ...p, isPrimary: j === i })))}>{item.isPrimary ? "P" : "S"}</button>
                       <button className="shrink-0 text-xs text-red-500" type="button" onClick={() => setContactPhones(contactPhones.filter((_, j) => j !== i))}>x</button>
                     </div>
                   ))}
@@ -299,39 +309,39 @@ export function LeadCreateModal(props: Props) {
                 </div>
                 {/* Organization */}
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500">{t("common.organization")}</label>
+                  <label className="text-xs font-medium text-text-muted">{t("common.organization")}</label>
                   {creatingOrg ? (
-                    <div className="space-y-3 rounded-lg border bg-slate-50 p-3">
+                    <div className="space-y-3 rounded-lg border bg-surface-canvas p-3">
                       {creatingOrgError ? <div className="rounded border border-red-200 bg-red-50 p-2 text-xs text-red-700">{creatingOrgError}</div> : null}
                       <input className="w-full rounded border px-2 py-1 text-sm" placeholder={`${t("common.organization")} *`} value={newOrgName} onChange={(e) => setNewOrgName(e.target.value)} autoFocus />
                       <input className="w-full rounded border px-2 py-1 text-sm" placeholder={t("common.domain")} value={newOrgDomain} onChange={(e) => setNewOrgDomain(e.target.value)} />
 
                       <section className="space-y-2">
-                        <div className="flex items-center justify-between"><label className="text-xs font-medium text-slate-500">{t("common.email_plural")}</label><button className="text-xs text-blue-600" type="button" onClick={() => setNewOrgEmails([...newOrgEmails, { email: "", isPrimary: false, label: "work" }])}>+ {t("common.create")}</button></div>
+                        <div className="flex items-center justify-between"><label className="text-xs font-medium text-text-muted">{t("common.email_plural")}</label><button className="text-xs text-blue-600" type="button" onClick={() => setNewOrgEmails([...newOrgEmails, { email: "", isPrimary: false, label: "work" }])}>+ {t("common.create")}</button></div>
                         {newOrgEmails.map((item, i) => (
                           <div className="grid grid-cols-[1fr_70px_26px_18px] gap-1" key={i}>
                             <input className="min-w-0 rounded border px-2 py-1 text-xs" placeholder="email@example.com" value={item.email} onChange={(e) => { const next = [...newOrgEmails]; next[i] = { ...next[i]!, email: e.target.value }; setNewOrgEmails(next); }} />
                             <select className="rounded border px-1 py-1 text-xs" value={item.label ?? "work"} onChange={(e) => { const next = [...newOrgEmails]; next[i] = { ...next[i]!, label: e.target.value }; setNewOrgEmails(next); }}><option>work</option><option>billing</option><option>other</option></select>
-                            <button className={`rounded border text-[10px] ${item.isPrimary ? "bg-slate-900 text-white" : "text-slate-500"}`} type="button" onClick={() => setNewOrgEmails(newOrgEmails.map((email, j) => ({ ...email, isPrimary: j === i })))}>P</button>
+                            <button className={`rounded border text-[10px] ${item.isPrimary ? "bg-action text-white" : "text-text-muted"}`} type="button" onClick={() => setNewOrgEmails(newOrgEmails.map((email, j) => ({ ...email, isPrimary: j === i })))}>P</button>
                             <button className="text-xs text-red-500" type="button" onClick={() => setNewOrgEmails(newOrgEmails.filter((_, j) => j !== i))}>x</button>
                           </div>
                         ))}
                       </section>
 
                       <section className="space-y-2">
-                        <div className="flex items-center justify-between"><label className="text-xs font-medium text-slate-500">{t("common.phone_plural")}</label><button className="text-xs text-blue-600" type="button" onClick={() => setNewOrgPhones([...newOrgPhones, { isPrimary: false, label: "work", phone: "" }])}>+ {t("common.create")}</button></div>
+                        <div className="flex items-center justify-between"><label className="text-xs font-medium text-text-muted">{t("common.phone_plural")}</label><button className="text-xs text-blue-600" type="button" onClick={() => setNewOrgPhones([...newOrgPhones, { isPrimary: false, label: "work", phone: "" }])}>+ {t("common.create")}</button></div>
                         {newOrgPhones.map((item, i) => (
                           <div className="grid grid-cols-[1fr_70px_26px_18px] gap-1" key={i}>
                             <input className="min-w-0 rounded border px-2 py-1 text-xs" placeholder={t("common.phone")} value={item.phone} onChange={(e) => { const next = [...newOrgPhones]; next[i] = { ...next[i]!, phone: e.target.value }; setNewOrgPhones(next); }} />
                             <select className="rounded border px-1 py-1 text-xs" value={item.label ?? "work"} onChange={(e) => { const next = [...newOrgPhones]; next[i] = { ...next[i]!, label: e.target.value }; setNewOrgPhones(next); }}><option>work</option><option>mobile</option><option>whatsapp</option><option>other</option></select>
-                            <button className={`rounded border text-[10px] ${item.isPrimary ? "bg-slate-900 text-white" : "text-slate-500"}`} type="button" onClick={() => setNewOrgPhones(newOrgPhones.map((phone, j) => ({ ...phone, isPrimary: j === i })))}>P</button>
+                            <button className={`rounded border text-[10px] ${item.isPrimary ? "bg-action text-white" : "text-text-muted"}`} type="button" onClick={() => setNewOrgPhones(newOrgPhones.map((phone, j) => ({ ...phone, isPrimary: j === i })))}>P</button>
                             <button className="text-xs text-red-500" type="button" onClick={() => setNewOrgPhones(newOrgPhones.filter((_, j) => j !== i))}>x</button>
                           </div>
                         ))}
                       </section>
 
                       <section className="space-y-2">
-                        <label className="text-xs font-medium text-slate-500">{t("common.address")}</label>
+                        <label className="text-xs font-medium text-text-muted">{t("common.address")}</label>
                         <input className="w-full rounded border px-2 py-1 text-sm" placeholder={t("common.address")} value={newOrgAddress} onChange={(e) => setNewOrgAddress(e.target.value)} />
                         <div className="grid grid-cols-2 gap-2"><input className="rounded border px-2 py-1 text-sm" placeholder={t("common.city")} value={newOrgCity} onChange={(e) => setNewOrgCity(e.target.value)} /><input className="rounded border px-2 py-1 text-sm" placeholder={t("common.state")} value={newOrgState} onChange={(e) => setNewOrgState(e.target.value)} /></div>
                         <div className="grid grid-cols-2 gap-2"><input className="rounded border px-2 py-1 text-sm" placeholder={t("common.country")} value={newOrgCountry} onChange={(e) => setNewOrgCountry(e.target.value)} /><input className="rounded border px-2 py-1 text-sm" placeholder={t("common.postal_code")} value={newOrgPostalCode} onChange={(e) => setNewOrgPostalCode(e.target.value)} /></div>
@@ -339,7 +349,7 @@ export function LeadCreateModal(props: Props) {
 
                       <OrganizationCustomFields fields={organizationFields} values={newOrgCustomFields} onChange={setNewOrgCustomFields} />
 
-                      <p className="text-xs text-slate-500">{t("contacts.add_identifier")}</p>
+                      <p className="text-xs text-text-muted">{t("contacts.add_identifier")}</p>
                       <div className="flex gap-2">
                         <button className="rounded bg-blue-600 px-3 py-1 text-xs text-white disabled:opacity-50" type="button" onClick={handleCreateOrg} disabled={!newOrgName.trim() || savingOrg}>{savingOrg ? t("common.saving") : t("common.save")}</button>
                         <button className="rounded border px-3 py-1 text-xs" type="button" onClick={() => { setCreatingOrg(false); setCreatingOrgError(""); }}>{t("common.cancel")}</button>
@@ -349,18 +359,18 @@ export function LeadCreateModal(props: Props) {
                     <>
                       <input className="w-full rounded-lg border px-3 py-2 text-sm" placeholder={t("common.search_or_create_organization")} value={orgSearch} onChange={(e) => setOrgSearch(e.target.value)} />
                       {selectedOrgId ? (
-                        <div className="flex items-center justify-between rounded bg-white px-3 py-2 text-sm shadow-sm">
+                        <div className="flex items-center justify-between rounded bg-surface-panel px-3 py-2 text-sm shadow-sm">
                           <span className="font-medium">{selectedOrgName || t("common.selected")}</span>
                           <button className="text-xs text-red-600" type="button" onClick={() => { setSelectedOrgId(""); setSelectedOrgName(""); }}>{t("common.remove")}</button>
                         </div>
                       ) : null}
                       {!selectedOrgId && orgSearch.trim() ? (
-                        <div className="max-h-32 overflow-auto rounded-lg border bg-white shadow-sm">
+                        <div className="max-h-32 overflow-auto rounded-lg border bg-surface-panel shadow-sm">
                           {orgResults.map((o) => (
-                            <button className="block w-full px-3 py-2 text-left text-sm hover:bg-slate-50" key={o.id} type="button" onClick={() => { setSelectedOrgId(o.id); setSelectedOrgName(o.name ?? ""); setOrgSearch(""); }}>{o.name}</button>
+                            <button className="block w-full px-3 py-2 text-left text-sm hover:bg-surface-canvas" key={o.id} type="button" onClick={() => { setSelectedOrgId(o.id); setSelectedOrgName(o.name ?? ""); setOrgSearch(""); }}>{o.name}</button>
                           ))}
                           {orgResults.length === 0 || !orgResults.some((o) => o.name?.toLowerCase() === orgSearch.trim().toLowerCase()) ? (
-                            <button className="block w-full border-t px-3 py-2 text-left text-sm font-medium text-blue-600 hover:bg-slate-50" type="button" onClick={() => { setNewOrgName(orgSearch.trim()); setOrgSearch(""); setCreatingOrg(true); }}>
+                            <button className="block w-full border-t px-3 py-2 text-left text-sm font-medium text-blue-600 hover:bg-surface-canvas" type="button" onClick={() => { setNewOrgName(orgSearch.trim()); setOrgSearch(""); setCreatingOrg(true); }}>
                               + {t("common.create_organization")} "{orgSearch.trim()}"
                             </button>
                           ) : null}
@@ -371,7 +381,7 @@ export function LeadCreateModal(props: Props) {
                 </div>
                 {/* Address */}
                 <div className="space-y-2">
-                  <label className="text-xs font-medium text-slate-500">{t("common.address")}</label>
+                  <label className="text-xs font-medium text-text-muted">{t("common.address")}</label>
                   <input className="w-full rounded-lg border px-3 py-2 text-sm" placeholder={t("common.address")} value={contactStreet} onChange={(e) => setContactStreet(e.target.value)} />
                   <div className="grid grid-cols-2 gap-2">
                     <input className="rounded-lg border px-3 py-2 text-sm" placeholder={t("common.city")} value={contactCity} onChange={(e) => setContactCity(e.target.value)} />
@@ -390,45 +400,46 @@ export function LeadCreateModal(props: Props) {
         {/* Center - Lead fields */}
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <form className="flex h-full flex-col" onSubmit={handleSubmit}>
-            <div className="sticky top-0 z-10 border-b bg-white px-8 py-5">
+            <div className="sticky top-0 z-10 border-b bg-surface-panel px-8 py-5">
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0 flex-1">
-                  <input className="w-full text-xl font-semibold text-slate-900 outline-none placeholder:text-slate-300" placeholder={t("common.title") + " *"} name="title" required autoFocus />
+                  <input className="w-full text-xl font-semibold text-text-primary outline-none placeholder:text-text-subtle" placeholder={t("common.title") + " *"} name="title" required autoFocus />
                   {submitError ? <div className="mt-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{submitError}</div> : null}
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  <button className="rounded-lg bg-slate-900 px-5 py-2 text-sm font-medium text-white" type="submit">{t("lead.create")}</button>
-                  <button className="rounded-lg border px-4 py-2 text-sm text-slate-600" type="button" onClick={props.onClose}>{t("common.cancel")}</button>
+                  <button className="rounded-lg bg-action px-5 py-2 text-sm font-medium text-white" type="submit">{t("lead.create")}</button>
+                  <button className="rounded-lg border px-4 py-2 text-sm text-text-muted" type="button" onClick={props.onClose}>{t("common.cancel")}</button>
                 </div>
               </div>
             </div>
             <div className="flex-1 space-y-6 p-8">
               <div className="grid grid-cols-3 gap-4">
-                <label className="block text-sm"><span className="font-medium text-slate-700">{t("common.stage")} *</span>
+                <label className="block text-sm"><span className="font-medium text-text-primary">{t("common.stage")} *</span>
                   <select className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" value={selectedStageId} onChange={(e) => setSelectedStageId(e.target.value)}>
                     {props.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
                 </label>
-                <label className="block text-sm"><span className="font-medium text-slate-700">{t("common.value")}</span>
+                <label className="block text-sm"><span className="font-medium text-text-primary">{t("common.value")}</span>
                   <input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" name="valueAmount" type="number" placeholder="0.00" />
                 </label>
-                <label className="block text-sm"><span className="font-medium text-slate-700">{t("common.currency")}</span>
+                <label className="block text-sm"><span className="font-medium text-text-primary">{t("common.currency")}</span>
                   <select className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" name="valueCurrency" defaultValue="BRL">
                     <option>BRL</option><option>USD</option><option>EUR</option>
                   </select>
                 </label>
               </div>
 
-              <label className="block text-sm"><span className="font-medium text-slate-700">{t("common.source")}</span>
+              <label className="block text-sm"><span className="font-medium text-text-primary">Scheduled</span><input aria-label="Scheduled" className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" name="scheduledAt" type="datetime-local" /></label>
+              <label className="block text-sm"><span className="font-medium text-text-primary">{t("common.source")}</span>
                 <input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2" name="source" placeholder="Website, referral..." />
               </label>
 
-              <label className="block text-sm"><span className="font-medium text-slate-700">{t("common.description")}</span>
+              <label className="block text-sm"><span className="font-medium text-text-primary">{t("common.description")}</span>
                 <textarea className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2 text-sm" name="description" rows={3} />
               </label>
 
               {/* Tags */}
-              <section className="text-sm"><h3 className="mb-1 font-medium text-slate-700">{t("common.tags")}</h3>
+              <section className="text-sm"><h3 className="mb-1 font-medium text-text-primary">{t("common.tags")}</h3>
                 <div className="rounded-lg border border-surface-border p-2">
                   <div className="mb-2 flex flex-wrap gap-1">{tags.map((tag) => { const p = parseTag(tag); return <span className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium text-white" key={tag} style={{ backgroundColor: p.color }}>{p.name}<button className="ml-0.5 text-white/70 hover:text-white" type="button" onClick={() => setTags(tags.filter((t) => t !== tag))}>x</button></span>; })}</div>
                   <div className="flex gap-2">
@@ -437,7 +448,7 @@ export function LeadCreateModal(props: Props) {
                   </div>
                   <div className="mt-2 flex flex-wrap gap-1 border-t pt-2">{[{ name: "hot", color: "#ef4444" }, { name: "warm", color: "#f59e0b" }, { name: "cold", color: "#3b82f6" }].map((item) => { const tag = formatTag(item.name, item.color); const active = tags.includes(tag) || tags.some((t) => parseTag(t).name.toLowerCase() === item.name); return <button className={`rounded-full px-2.5 py-1 text-xs font-medium text-white ${active ? "opacity-50" : ""}`} disabled={active} key={item.name} style={{ backgroundColor: item.color }} type="button" onClick={() => addTag(tag)}>{item.name}</button>; })}</div>
                   {showTagColorPicker ? <div className="mt-2 flex flex-wrap gap-1 border-t pt-2">{presetColors.map((c) => <button className="h-5 w-5 rounded-full border-2" key={c} type="button" style={{ backgroundColor: c, borderColor: c === tagColor ? "#000" : "transparent" }} onClick={() => { setTagColor(c); setShowTagColorPicker(false); }} />)}</div> : null}
-                  {tagListOpen ? <div className="mt-2 max-h-[108px] overflow-y-auto space-y-1 rounded border border-slate-200 bg-white p-1 text-sm shadow-sm">{tagSuggestions.filter((item) => !tags.includes(item.tag)).map((item) => <button className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-slate-50" key={item.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => addTag(item.tag)}><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.color }} /><span className="truncate">{item.name}</span></button>)}{tagSuggestions.length === 0 ? <div className="px-2 py-2 text-xs text-slate-400">{t("common.no_pipeline_tags_found")}</div> : null}{tagQuery.trim() && !tagSuggestions.some((item) => item.name.toLowerCase() === tagQuery.trim().toLowerCase()) ? <button className="block w-full rounded border border-dashed px-2 py-1 text-left font-medium" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => void createAndAddTag(tagQuery, tagColor)}>+ {t("common.create")} "{tagQuery.trim()}"</button> : null}</div> : null}
+                  {tagListOpen ? <div className="mt-2 max-h-[108px] overflow-y-auto space-y-1 rounded border border-surface-border bg-surface-panel p-1 text-sm shadow-sm">{tagSuggestions.filter((item) => !tags.includes(item.tag)).map((item) => <button className="flex w-full items-center gap-2 rounded px-2 py-1 text-left hover:bg-surface-canvas" key={item.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => addTag(item.tag)}><span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.color }} /><span className="truncate">{item.name}</span></button>)}{tagSuggestions.length === 0 ? <div className="px-2 py-2 text-xs text-text-subtle">{t("common.no_pipeline_tags_found")}</div> : null}{tagQuery.trim() && !tagSuggestions.some((item) => item.name.toLowerCase() === tagQuery.trim().toLowerCase()) ? <button className="block w-full rounded border border-dashed px-2 py-1 text-left font-medium" type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => void createAndAddTag(tagQuery, tagColor)}>+ {t("common.create")} "{tagQuery.trim()}"</button> : null}</div> : null}
                 </div>
               </section>
             </div>
@@ -445,40 +456,41 @@ export function LeadCreateModal(props: Props) {
         </div>
 
         {/* Right - Owner & stage */}
-        <div className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-slate-200 bg-slate-50">
-          <div className="sticky top-0 border-b bg-white px-5 py-4">
-            <h2 className="text-sm font-semibold text-slate-900">{t("lead.move")}</h2>
+        <div className="flex w-72 shrink-0 flex-col overflow-y-auto border-l border-surface-border bg-surface-canvas">
+          <div className="sticky top-0 border-b bg-surface-panel px-5 py-4">
+            <h2 className="text-sm font-semibold text-text-primary">{t("lead.move")}</h2>
           </div>
           <div className="flex-1 space-y-4 p-5">
             {/* Owner */}
             <section>
-              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t("common.owner")}</h4>
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">{t("common.owner")}</h4>
               {showOwnerSearch ? (
                 <div>
                   <input className="w-full rounded-lg border px-3 py-2 text-sm" placeholder={t("common.search_members")} value={ownerSearch} onChange={(e) => setOwnerSearch(e.target.value)} autoFocus />
-                  <div className="mt-1 max-h-40 overflow-auto rounded-lg border bg-white shadow-sm">
+                  <div className="mt-1 max-h-40 overflow-auto rounded-lg border bg-surface-panel shadow-sm">
                     {filteredMembers.map((m) => (
-                      <button className="block w-full px-3 py-2 text-left text-sm hover:bg-slate-50" key={m.membership.id} type="button" onClick={() => { setSelectedOwner(m.membership.id); setOwnerSearch(""); setShowOwnerSearch(false); }}>
+                      <button className="block w-full px-3 py-2 text-left text-sm hover:bg-surface-canvas" key={m.membership.id} type="button" onClick={() => { setSelectedOwner(m.membership.id); setOwnerSearch(""); setShowOwnerSearch(false); }}>
                         {m.user.name ?? m.user.email ?? m.membership.id.slice(0, 8)}
                       </button>
                     ))}
                   </div>
                 </div>
               ) : (
-                <div className="flex items-center justify-between rounded-lg border bg-white px-3 py-2 text-sm">
+                <div className="flex items-center justify-between rounded-lg border bg-surface-panel px-3 py-2 text-sm">
                   <span>{selectedOwner ? (members.find((m) => m.membership.id === selectedOwner)?.user.name ?? t("common.selected")) : t("common.not_assigned")}</span>
                   {selectedOwner ? <button className="text-xs text-red-600" type="button" onClick={() => setSelectedOwner("")}>{t("common.remove")}</button> : null}
                   <button className="text-xs text-blue-600" type="button" onClick={() => setShowOwnerSearch(true)}>{selectedOwner ? t("common.edit") : t("common.search")}</button>
                 </div>
               )}
+              {props.pipeline?.visibility === "personal" ? <p className="mt-2 text-xs text-text-muted">Visível para você e administradores.</p> : null}
             </section>
 
             {/* Pipeline stages */}
             <section>
-              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t("common.stage")}</h4>
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-text-muted">{t("common.stage")}</h4>
               <div className="space-y-1">
                 {props.stages.map((stage) => (
-                  <button className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors ${selectedStageId === stage.id ? "bg-blue-100 font-semibold text-blue-800" : "hover:bg-slate-100 text-slate-700"}`} key={stage.id} type="button" onClick={() => setSelectedStageId(stage.id)}>
+                  <button className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors ${selectedStageId === stage.id ? "bg-blue-100 font-semibold text-blue-800" : "hover:bg-surface-panel-muted text-text-primary"}`} key={stage.id} type="button" onClick={() => setSelectedStageId(stage.id)}>
                     <div className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: stage.color ?? "#94a3b8" }} />
                     <span className="flex-1">{stage.name}</span>
                     {stage.isProtected ? <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-700">{stage.type}</span> : null}
@@ -499,7 +511,7 @@ function OrganizationCustomFields(props: { fields: FieldDefinition[]; onChange: 
   function update(key: string, value: unknown) { props.onChange({ ...props.values, [key]: value }); }
   return (
     <section className="space-y-2">
-      <label className="text-xs font-medium text-slate-500">Custom fields</label>
+      <label className="text-xs font-medium text-text-muted">Custom fields</label>
       {fields.map((field) => {
         const value = props.values[field.key];
         if (field.dataType === "boolean") return <label className="flex items-center gap-2 text-xs" key={field.id}><input checked={value === true} type="checkbox" onChange={(e) => update(field.key, e.target.checked)} />{field.label}</label>;

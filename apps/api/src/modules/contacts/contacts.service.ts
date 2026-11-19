@@ -3,6 +3,8 @@ import type { db } from "@scalyns/db";
 import { createAuditLog } from "../audit/audit.repository.js";
 import { forbidden, notFound } from "../../shared/http/errors.js";
 import { getVisibleMembershipIds } from "../../shared/rbac/contact-scope.js";
+import { assertContactReferences } from "../../shared/rbac/contact-references.js";
+import { phoneMatchKey } from "../../shared/phone.js";
 import { archiveContactRecord, archiveWorkspaceContacts, countContacts, createContactRecord, findContactById, findContactDuplicates, findContacts, findContactTags, updateContactRecord } from "./contacts.repository.js";
 
 type Scope = "self" | "team" | "workspace";
@@ -56,7 +58,9 @@ export async function createContact(
     type: "person" | "organization";
   },
   actor: { membershipId: string; userId: string; workspaceId: string },
+  options: { auditMetadata?: Record<string, unknown>; createdAt?: Date } = {},
 ) {
+  await assertContactReferences(database, actor.workspaceId, input);
   const emails = normalizeEmailRows(input.emails, input.primaryEmail);
   const phones = normalizePhoneRows(input.phones, input.primaryPhone);
   const primaryEmail = emails.find((email) => email.isPrimary)?.email;
@@ -73,6 +77,7 @@ export async function createContact(
   const contact = await createContactRecord(database, {
     addresses: input.addresses,
     createdByMembershipId: actor.membershipId,
+    createdAt: options.createdAt,
     customFields: input.customFields,
     emails,
     firstName: input.firstName,
@@ -88,13 +93,14 @@ export async function createContact(
     workspaceId: actor.workspaceId,
   });
 
-  await createAuditLog(database, { action: "contact.create", actorMembershipId: actor.membershipId, actorUserId: actor.userId, resourceId: contact.id, resourceType: "contact", workspaceId: actor.workspaceId });
+  await createAuditLog(database, { action: "contact.create", actorMembershipId: actor.membershipId, actorUserId: actor.userId, metadata: options.auditMetadata, resourceId: contact.id, resourceType: "contact", workspaceId: actor.workspaceId });
 
   return { contact };
 }
 
 export async function updateContact(database: typeof db, contactId: string, input: Partial<Parameters<typeof createContact>[1]>, actor: { membershipId: string; scope: Scope; userId: string; workspaceId: string }) {
   const existing = await getContact(database, { contactId, membershipId: actor.membershipId, scope: actor.scope, workspaceId: actor.workspaceId });
+  await assertContactReferences(database, actor.workspaceId, input);
 
   if (actor.scope === "self" && existing.contact.ownerMembershipId !== actor.membershipId) {
     throw forbidden("contact_scope_denied");
@@ -167,7 +173,7 @@ function normalizePhoneRows(rows: Array<{ isPrimary?: boolean; label?: string; p
 }
 
 function normalizePhone(phone: string) {
-  return phone.replace(/\D/g, "");
+  return phoneMatchKey(phone) ?? phone.replace(/\D/g, "");
 }
 
 export async function archiveContact(database: typeof db, contactId: string, actor: { membershipId: string; scope: Scope; userId: string; workspaceId: string }) {

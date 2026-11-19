@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" role="img" aria-labelledby="title desc">
+  <title id="title">CRM Phase 8 Work Request Category Manager</title>
+  <desc id="desc">Work Requests category manager modal for creating and archiving operational categories.</desc>
+  <rect width="1280" height="820" fill="#0f172a" opacity="0.08"/>
+  <rect x="70" y="70" width="1140" height="680" rx="30" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="116" y="130" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="30" font-weight="750">Work Requests</text>
+  <rect x="894" y="100" width="186" height="44" rx="14" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="922" y="128" fill="#334155" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">Manage categories</text>
+  <rect x="250" y="166" width="780" height="520" rx="28" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="304" y="232" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="25" font-weight="750">Manage categories</text>
+  <text x="304" y="262" fill="#64748b" font-family="Inter, Arial, sans-serif" font-size="14">Create and archive operational categories for Work Requests.</text>
+  <rect x="914" y="206" width="70" height="34" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="933" y="228" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700">Close</text>
+  <g font-family="Inter, Arial, sans-serif">
+    <text x="304" y="326" fill="#334155" font-size="13" font-weight="700">Category name</text>
+    <rect x="304" y="340" width="340" height="44" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+    <text x="326" y="368" fill="#94a3b8" font-size="14">Permit Follow-up</text>
+    <text x="666" y="326" fill="#334155" font-size="13" font-weight="700">Color</text>
+    <rect x="666" y="340" width="90" height="44" rx="12" fill="#2563eb" stroke="#1d4ed8"/>
+    <rect x="786" y="340" width="150" height="44" rx="12" fill="#0f172a"/>
+    <text x="816" y="368" fill="#ffffff" font-size="14" font-weight="700">Create category</text>
+    <rect x="304" y="430" width="632" height="54" rx="15" fill="#ffffff" stroke="#e2e8f0"/>
+    <circle cx="330" cy="457" r="7" fill="#2563eb"/>
+    <text x="354" y="462" fill="#334155" font-size="14" font-weight="700">Client Request</text>
+    <text x="884" y="462" fill="#dc2626" font-size="12" font-weight="700">Delete</text>
+    <rect x="304" y="498" width="632" height="54" rx="15" fill="#ffffff" stroke="#e2e8f0"/>
+    <circle cx="330" cy="525" r="7" fill="#16a34a"/>
+    <text x="354" y="530" fill="#334155" font-size="14" font-weight="700">Material</text>
+    <text x="884" y="530" fill="#dc2626" font-size="12" font-weight="700">Delete</text>
+    <rect x="304" y="566" width="632" height="54" rx="15" fill="#ffffff" stroke="#e2e8f0"/>
+    <circle cx="330" cy="593" r="7" fill="#ca8a04"/>
+    <text x="354" y="598" fill="#334155" font-size="14" font-weight="700">Scheduling</text>
+    <text x="884" y="598" fill="#dc2626" font-size="12" font-weight="700">Delete</text>
+  </g>
+</svg>

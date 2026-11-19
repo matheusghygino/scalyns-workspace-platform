@@ -1,4 +1,4 @@
-import { boolean, index, numeric, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { index, numeric, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { erpCustomers } from "./erp-customers.js";
 import { erpOrders } from "./erp-orders.js";
 import { erpQuotes } from "./erp-quotes.js";

@@ -1,16 +1,128 @@
 :root {
   --scalyns-brand: #2563eb;
+  --scalyns-brand-hover: #1d4ed8;
+  --scalyns-brand-soft: #eff6ff;
   --scalyns-surface-canvas: #f8fafc;
   --scalyns-surface-panel: #ffffff;
+  --scalyns-surface-panel-muted: #f1f5f9;
   --scalyns-surface-border: #e2e8f0;
+  --scalyns-surface-border-strong: #cbd5e1;
   --scalyns-text-primary: #0f172a;
   --scalyns-text-muted: #64748b;
+  --scalyns-text-subtle: #94a3b8;
+  --scalyns-action: #0f172a;
+  --scalyns-action-hover: #1e293b;
+  --scalyns-success: #16a34a;
+  --scalyns-success-soft: #f0fdf4;
+  --scalyns-success-foreground: #166534;
+  --scalyns-success-border: #bbf7d0;
+  --scalyns-warning: #d97706;
+  --scalyns-warning-soft: #fffbeb;
+  --scalyns-warning-foreground: #92400e;
+  --scalyns-warning-border: #fde68a;
+  --scalyns-danger: #dc2626;
+  --scalyns-danger-soft: #fef2f2;
+  --scalyns-danger-foreground: #991b1b;
+  --scalyns-danger-border: #fecaca;
+  --scalyns-info: #0284c7;
+  --scalyns-info-soft: #f0f9ff;
+  --scalyns-info-foreground: #075985;
+  --scalyns-info-border: #bae6fd;
+  --scalyns-radius-sm: 0.375rem;
+  --scalyns-radius-md: 0.5rem;
+  --scalyns-radius-lg: 0.75rem;
+  --scalyns-radius-xl: 1rem;
+  --scalyns-radius-panel: 1rem;
+  --scalyns-shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
+  --scalyns-shadow-panel: 0 12px 28px rgb(15 23 42 / 0.08);
+  --scalyns-shadow-overlay: 0 24px 56px rgb(15 23 42 / 0.18);
+  --scalyns-focus-ring: #2563eb;
+  --scalyns-sidebar-width: 16rem;
+  --scalyns-sidebar-collapsed-width: 5rem;
+  --scalyns-mobile-header-height: 4rem;
+  --scalyns-mobile-bottom-nav-height: 4.25rem;
+  --scalyns-layer-sticky: 20;
+  --scalyns-layer-dropdown: 40;
+  --scalyns-layer-overlay: 60;
+  --scalyns-layer-popover: 70;
+  --scalyns-layer-tooltip: 80;
+  --scalyns-layer-toast: 90;
+}
+
+.scalyns-overlay-root {
+  position: fixed;
+  inset: 0;
+  z-index: var(--scalyns-layer-overlay, 60);
+  display: flex;
+  isolation: isolate;
+  overscroll-behavior: contain;
+}
+
+.scalyns-overlay-panel {
+  display: flex;
+  position: relative;
+  flex-direction: column;
+  min-width: 0;
+  max-height: calc(100dvh - 2rem);
+  background: var(--scalyns-surface-panel, white);
+  color: var(--scalyns-text-primary, #0f172a);
+  box-shadow: var(--scalyns-shadow-overlay);
+}
+
+.scalyns-assistant-launcher {
+  bottom: calc(env(safe-area-inset-bottom) + var(--scalyns-mobile-bottom-nav-height, 4.25rem) + 1rem);
+  right: 1rem;
+}
+
+@media (min-width: 1024px) {
+  .scalyns-assistant-launcher {
+    bottom: 1.5rem;
+    right: 1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scalyns-overlay-root *, .scalyns-crm-shell *, .scalyns-app-shell * { scroll-behavior: auto !important; }
 }
 
 .dark {
-  --scalyns-surface-canvas: #020617;
-  --scalyns-surface-panel: #0f172a;
-  --scalyns-surface-border: #1e293b;
-  --scalyns-text-primary: #f8fafc;
-  --scalyns-text-muted: #94a3b8;
+  --scalyns-brand: #3478f6;
+  --scalyns-brand-hover: #2e6be0;
+  --scalyns-brand-soft: #172142;
+  --scalyns-surface-canvas: #0f1326;
+  --scalyns-surface-panel: #191e33;
+  --scalyns-surface-panel-muted: #111629;
+  --scalyns-surface-border: #292f47;
+  --scalyns-surface-border-strong: #3a4160;
+  --scalyns-text-primary: #f1f3fa;
+  --scalyns-text-muted: #929cb7;
+  --scalyns-text-subtle: #6b7491;
+  /* Primary actions keep white text readable in both themes. */
+  --scalyns-action: #3478f6;
+  --scalyns-action-hover: #2e6be0;
+  --scalyns-success: #00b989;
+  --scalyns-success-soft: #06301f;
+  --scalyns-success-foreground: #77e5b7;
+  --scalyns-success-border: #17533c;
+  --scalyns-warning: #f59e0b;
+  --scalyns-warning-soft: #3a2a0e;
+  --scalyns-warning-foreground: #fcd48d;
+  --scalyns-warning-border: #6a4c1d;
+  --scalyns-danger: #f0575f;
+  --scalyns-danger-soft: #40141c;
+  --scalyns-danger-foreground: #ff9ca3;
+  --scalyns-danger-border: #6b2934;
+  --scalyns-info: #5b9bff;
+  --scalyns-info-soft: #0e2247;
+  --scalyns-info-foreground: #a6c8ff;
+  --scalyns-info-border: #274577;
+  --scalyns-focus-ring: #3478f6;
+}
+
+:root {
+  color-scheme: light;
+}
+
+.dark {
+  color-scheme: dark;
 }

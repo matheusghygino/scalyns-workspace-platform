@@ -68,7 +68,7 @@ export async function getErpDashboardMetrics(database: typeof db, workspaceId: s
     database
       .select({ total: sql<string>`coalesce(sum(${erpInvoices.balanceDue}), 0)` })
       .from(erpInvoices)
-      .where(and(eq(erpInvoices.workspaceId, workspaceId), isNull(erpInvoices.archivedAt), sql`${erpInvoices.balanceDue} > 0`, sql`${erpInvoices.dueDate} < now()`)),
+      .where(and(eq(erpInvoices.workspaceId, workspaceId), isNull(erpInvoices.archivedAt), inArray(erpInvoices.status, ["issued", "partially_paid", "overdue"]), sql`${erpInvoices.balanceDue} > 0`, sql`(${erpInvoices.dueDate} at time zone 'UTC')::date < (now() at time zone 'UTC')::date`)),
     database
       .select({ total: sql<string>`coalesce(sum(${erpExpenses.balanceDue}), 0)` })
       .from(erpExpenses)
@@ -76,11 +76,11 @@ export async function getErpDashboardMetrics(database: typeof db, workspaceId: s
     database
       .select({ total: sql<string>`coalesce(sum(${erpExpenses.balanceDue}), 0)` })
       .from(erpExpenses)
-      .where(and(eq(erpExpenses.workspaceId, workspaceId), isNull(erpExpenses.archivedAt), sql`${erpExpenses.balanceDue} > 0`, sql`${erpExpenses.dueDate} < now()`)),
+      .where(and(eq(erpExpenses.workspaceId, workspaceId), isNull(erpExpenses.archivedAt), inArray(erpExpenses.status, ["open", "partially_paid", "overdue"]), sql`${erpExpenses.balanceDue} > 0`, sql`(${erpExpenses.dueDate} at time zone 'UTC')::date < (now() at time zone 'UTC')::date`)),
     database
       .select({ total: sql<string>`coalesce(sum(${erpExpenses.amount}), 0)` })
       .from(erpExpenses)
-      .where(and(eq(erpExpenses.workspaceId, workspaceId), isNull(erpExpenses.archivedAt), sql`${erpExpenses.status} <> 'canceled'`, sql`${erpExpenses.createdAt} >= ${monthStart}`)),
+      .where(and(eq(erpExpenses.workspaceId, workspaceId), isNull(erpExpenses.archivedAt), sql`${erpExpenses.status} not in ('draft', 'canceled')`, sql`${erpExpenses.createdAt} >= ${monthStart}`)),
     database
       .select({ total: sql<string>`coalesce(sum(${erpInventoryBalance.quantity} * coalesce(${erpItems.costPrice}, 0)), 0)` })
       .from(erpInventoryBalance)
@@ -235,21 +235,22 @@ export async function countExpensesByStatus(database: typeof db, workspaceId: st
   const base = [eq(erpExpenses.workspaceId, workspaceId), isNull(erpExpenses.archivedAt)];
   const [total, open, overdue, paid] = await Promise.all([
     database.select({ count: sql<number>`count(*)` }).from(erpExpenses).where(and(...base)),
-    database.select({ count: sql<number>`count(*)` }).from(erpExpenses).where(and(...base, eq(erpExpenses.status, "open"))),
-    database.select({ count: sql<number>`count(*)` }).from(erpExpenses).where(and(...base, eq(erpExpenses.status, "overdue"))),
+    database.select({ count: sql<number>`count(*)` }).from(erpExpenses).where(and(...base, inArray(erpExpenses.status, ["open", "partially_paid", "overdue"]))),
+    database.select({ count: sql<number>`count(*)` }).from(erpExpenses).where(and(...base, inArray(erpExpenses.status, ["open", "partially_paid", "overdue"]), sql`${erpExpenses.balanceDue} > 0`, sql`(${erpExpenses.dueDate} at time zone 'UTC')::date < (now() at time zone 'UTC')::date`)),
     database.select({ count: sql<number>`count(*)` }).from(erpExpenses).where(and(...base, eq(erpExpenses.status, "paid"))),
   ]);
   return { open: Number(open[0]?.count ?? 0), overdue: Number(overdue[0]?.count ?? 0), paid: Number(paid[0]?.count ?? 0), total: Number(total[0]?.count ?? 0) };
 }
 
-export async function findExpenseById(database: typeof db, workspaceId: string, expenseId: string): Promise<ExpenseRecord | undefined> {
-  const [row] = await database.select().from(erpExpenses).where(and(eq(erpExpenses.id, expenseId), eq(erpExpenses.workspaceId, workspaceId))).limit(1);
+export async function findExpenseById(database: typeof db, workspaceId: string, expenseId: string, lock = false): Promise<ExpenseRecord | undefined> {
+  const query = database.select().from(erpExpenses).where(and(eq(erpExpenses.id, expenseId), eq(erpExpenses.workspaceId, workspaceId), lock ? isNull(erpExpenses.archivedAt) : undefined)).limit(1);
+  const [row] = await (lock ? query.for("update") : query);
   return row;
 }
 
-export async function createExpenseRecord(database: typeof db, input: CreateExpenseInput & { categoryName?: string | null; createdByMembershipId: string; vendorName?: string | null; workspaceId: string }): Promise<ExpenseRecord> {
+export async function createExpenseRecord(database: typeof db, input: Omit<CreateExpenseInput, "amount"> & { amount: string; categoryName?: string | null; createdByMembershipId: string; vendorName?: string | null; workspaceId: string }): Promise<ExpenseRecord> {
   const [row] = await database.insert(erpExpenses).values({
-    amount: input.amount.toFixed(2), amountPaid: "0", balanceDue: input.amount.toFixed(2), categoryId: input.categoryId || null, categoryName: input.categoryName || null,
+    amount: input.amount, amountPaid: "0.00", balanceDue: input.amount, categoryId: input.categoryId || null, categoryName: input.categoryName || null,
     createdByMembershipId: input.createdByMembershipId, currency: input.currency, description: input.description, dueDate: input.dueDate ? new Date(input.dueDate) : null,
     issueDate: input.issueDate ? new Date(input.issueDate) : null, notes: input.notes || null, paymentMethod: input.paymentMethod || null,
     referenceNumber: input.referenceNumber || null, status: input.status, type: input.type, vendorId: input.vendorId || null, vendorName: input.vendorName || null, workspaceId: input.workspaceId,
@@ -257,7 +258,7 @@ export async function createExpenseRecord(database: typeof db, input: CreateExpe
   return row!;
 }
 
-export async function updateExpenseRecord(database: typeof db, expenseId: string, workspaceId: string, input: UpdateExpenseInput & { categoryName?: string | null; vendorName?: string | null }): Promise<ExpenseRecord | undefined> {
+export async function updateExpenseRecord(database: typeof db, expenseId: string, workspaceId: string, input: Omit<UpdateExpenseInput, "amount" | "status"> & { amount?: string; balanceDue?: string; status?: string; categoryName?: string | null; vendorName?: string | null }): Promise<ExpenseRecord | undefined> {
   const values: Record<string, unknown> = { updatedAt: new Date() };
   if (input.type !== undefined) values.type = input.type;
   if (input.status !== undefined) values.status = input.status;
@@ -266,7 +267,8 @@ export async function updateExpenseRecord(database: typeof db, expenseId: string
   if (input.vendorName !== undefined) values.vendorName = input.vendorName || null;
   if (input.categoryId !== undefined) values.categoryId = input.categoryId || null;
   if (input.categoryName !== undefined) values.categoryName = input.categoryName || null;
-  if (input.amount !== undefined) { values.amount = input.amount.toFixed(2); values.balanceDue = input.amount.toFixed(2); values.amountPaid = "0"; values.status = input.status ?? "open"; }
+  if (input.amount !== undefined) values.amount = input.amount;
+  if (input.balanceDue !== undefined) values.balanceDue = input.balanceDue;
   if (input.currency !== undefined) values.currency = input.currency;
   if (input.issueDate !== undefined) values.issueDate = input.issueDate ? new Date(input.issueDate) : null;
   if (input.dueDate !== undefined) values.dueDate = input.dueDate ? new Date(input.dueDate) : null;
@@ -287,7 +289,7 @@ export async function updateExpensePaymentRecord(database: typeof db, expenseId:
 }
 
 export async function cancelExpenseRecord(database: typeof db, expenseId: string, workspaceId: string, reason: string): Promise<ExpenseRecord | undefined> {
-  const [row] = await database.update(erpExpenses).set({ cancelReason: reason, canceledAt: new Date(), status: "canceled", updatedAt: new Date() }).where(and(eq(erpExpenses.id, expenseId), eq(erpExpenses.workspaceId, workspaceId))).returning();
+  const [row] = await database.update(erpExpenses).set({ cancelReason: reason, canceledAt: new Date(), status: "canceled", balanceDue: "0.00", updatedAt: new Date() }).where(and(eq(erpExpenses.id, expenseId), eq(erpExpenses.workspaceId, workspaceId))).returning();
   return row;
 }
 
@@ -415,6 +417,7 @@ export async function createCustomerRecord(
     .values({
       workspaceId: input.workspaceId,
       displayName: input.displayName,
+      sector: input.sector || null,
       customerType: input.customerType,
       status: input.status,
       crmOrganizationId: input.crmOrganizationId || null,
@@ -443,6 +446,7 @@ export async function updateCustomerRecord(
   const values: Record<string, unknown> = { updatedAt: new Date() };
 
   if (input.displayName !== undefined) values.displayName = input.displayName;
+  if (input.sector !== undefined) values.sector = input.sector || null;
   if (input.customerType !== undefined) values.customerType = input.customerType;
   if (input.status !== undefined) values.status = input.status;
   if (input.crmOrganizationId !== undefined) values.crmOrganizationId = input.crmOrganizationId || null;
@@ -524,6 +528,7 @@ export async function createVendorRecord(database: typeof db, input: CreateVendo
     .values({
       workspaceId: input.workspaceId,
       displayName: input.displayName,
+      sector: input.sector || null,
       vendorType: input.vendorType,
       status: input.status,
       crmOrganizationId: input.crmOrganizationId || null,
@@ -546,6 +551,7 @@ export async function updateVendorRecord(database: typeof db, vendorId: string, 
   const values: Record<string, unknown> = { updatedAt: new Date() };
 
   if (input.displayName !== undefined) values.displayName = input.displayName;
+  if (input.sector !== undefined) values.sector = input.sector || null;
   if (input.vendorType !== undefined) values.vendorType = input.vendorType;
   if (input.status !== undefined) values.status = input.status;
   if (input.crmOrganizationId !== undefined) values.crmOrganizationId = input.crmOrganizationId || null;
@@ -637,6 +643,12 @@ export async function countItemsByType(database: typeof db, workspaceId: string)
 export async function findItemById(database: typeof db, workspaceId: string, itemId: string): Promise<ItemRecord | undefined> {
   const [row] = await database.select().from(erpItems).where(and(eq(erpItems.id, itemId), eq(erpItems.workspaceId, workspaceId))).limit(1);
   return row;
+}
+
+export async function findDocumentItemIds(database: typeof db, workspaceId: string, ids: string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  const rows = await database.select({ id: erpItems.id }).from(erpItems).where(and(eq(erpItems.workspaceId, workspaceId), inArray(erpItems.id, ids), isNull(erpItems.archivedAt)));
+  return rows.map((row) => row.id);
 }
 
 export async function findItemBySku(database: typeof db, workspaceId: string, sku: string, excludeItemId?: string): Promise<ItemRecord | undefined> {
@@ -812,8 +824,9 @@ export async function countQuotes(database: typeof db, workspaceId: string, filt
   return Number(result?.count ?? 0);
 }
 
-export async function findQuoteById(database: typeof db, workspaceId: string, quoteId: string) {
-  const [row] = await database.select().from(erpQuotes).where(and(eq(erpQuotes.id, quoteId), eq(erpQuotes.workspaceId, workspaceId))).limit(1);
+export async function findQuoteById(database: typeof db, workspaceId: string, quoteId: string, lock = false) {
+  const query = database.select().from(erpQuotes).where(and(eq(erpQuotes.id, quoteId), eq(erpQuotes.workspaceId, workspaceId), lock ? isNull(erpQuotes.archivedAt) : undefined)).limit(1);
+  const [row] = await (lock ? query.for("update") : query);
   if (!row) return undefined;
   const lines = await database.select().from(erpQuoteItems).where(eq(erpQuoteItems.quoteId, quoteId)).orderBy(erpQuoteItems.sortOrder);
   return { ...row, lines };
@@ -821,7 +834,7 @@ export async function findQuoteById(database: typeof db, workspaceId: string, qu
 
 export async function getQuoteNumberSequence(database: typeof db, workspaceId: string): Promise<number> {
   const [row] = await database
-    .select({ value: sql<number>`coalesce(max(cast(substring(${erpQuotes.number} from 7) as integer)), 0)` })
+    .select({ value: sql<string>`coalesce(max(cast(substring(${erpQuotes.number} from 5) as bigint)), 0)` })
     .from(erpQuotes)
     .where(and(eq(erpQuotes.workspaceId, workspaceId), sql`${erpQuotes.number} ~ '^ORC-[0-9]+$'`));
   return Number(row?.value ?? 0);
@@ -907,8 +920,9 @@ export async function countOrders(database: typeof db, workspaceId: string, filt
   return Number(result?.count ?? 0);
 }
 
-export async function findOrderById(database: typeof db, workspaceId: string, orderId: string) {
-  const [row] = await database.select().from(erpOrders).where(and(eq(erpOrders.id, orderId), eq(erpOrders.workspaceId, workspaceId))).limit(1);
+export async function findOrderById(database: typeof db, workspaceId: string, orderId: string, lock = false) {
+  const query = database.select().from(erpOrders).where(and(eq(erpOrders.id, orderId), eq(erpOrders.workspaceId, workspaceId), lock ? isNull(erpOrders.archivedAt) : undefined)).limit(1);
+  const [row] = await (lock ? query.for("update") : query);
   if (!row) return undefined;
   const lines = await database.select().from(erpOrderItems).where(eq(erpOrderItems.orderId, orderId)).orderBy(erpOrderItems.sortOrder);
   return { ...row, lines };
@@ -916,7 +930,7 @@ export async function findOrderById(database: typeof db, workspaceId: string, or
 
 export async function getOrderNumberSequence(database: typeof db, workspaceId: string): Promise<number> {
   const [row] = await database
-    .select({ value: sql<number>`coalesce(max(cast(substring(${erpOrders.number} from 7) as integer)), 0)` })
+    .select({ value: sql<string>`coalesce(max(cast(substring(${erpOrders.number} from 5) as bigint)), 0)` })
     .from(erpOrders)
     .where(and(eq(erpOrders.workspaceId, workspaceId), sql`${erpOrders.number} ~ '^PED-[0-9]+$'`));
   return Number(row?.value ?? 0);
@@ -946,9 +960,13 @@ export async function insertOrderItemRecords(database: typeof db, orderId: strin
   await database.insert(erpOrderItems).values(lines.map((line) => ({ ...line, orderId, itemId: line.itemId || null })));
 }
 
-export async function updateOrderRecord(database: typeof db, orderId: string, workspaceId: string, input: { status?: string; notes?: string | null; terms?: string | null; confirmedAt?: Date | null; fulfilledAt?: Date | null; canceledAt?: Date | null }) {
+export async function updateOrderRecord(database: typeof db, orderId: string, workspaceId: string, input: { status?: string; subtotal?: string; discountTotal?: string; taxTotal?: string; total?: string; notes?: string | null; terms?: string | null; confirmedAt?: Date | null; fulfilledAt?: Date | null; canceledAt?: Date | null }) {
   const values: Record<string, unknown> = { updatedAt: new Date() };
   if (input.status) values.status = input.status;
+  if (input.subtotal !== undefined) values.subtotal = input.subtotal;
+  if (input.discountTotal !== undefined) values.discountTotal = input.discountTotal;
+  if (input.taxTotal !== undefined) values.taxTotal = input.taxTotal;
+  if (input.total !== undefined) values.total = input.total;
   if (input.notes !== undefined) values.notes = input.notes;
   if (input.terms !== undefined) values.terms = input.terms;
   if (input.confirmedAt !== undefined) values.confirmedAt = input.confirmedAt;
@@ -981,7 +999,7 @@ export async function findInvoices(database: typeof db, workspaceId: string, fil
   const invoiceIds = rows.map((inv) => inv.id);
   const [items, payments] = await Promise.all([
     database.select().from(erpInvoiceItems).where(inArray(erpInvoiceItems.invoiceId, invoiceIds)).orderBy(erpInvoiceItems.sortOrder),
-    database.select().from(erpPayments).where(inArray(erpPayments.invoiceId, invoiceIds)).orderBy(desc(erpPayments.createdAt)),
+    database.select().from(erpPayments).where(and(eq(erpPayments.workspaceId, workspaceId), inArray(erpPayments.invoiceId, invoiceIds))).orderBy(desc(erpPayments.createdAt)),
   ]);
   return rows.map((invoice) => ({ ...invoice, lines: items.filter((i) => i.invoiceId === invoice.id), payments: payments.filter((p) => p.invoiceId === invoice.id) }));
 }
@@ -995,18 +1013,19 @@ export async function countInvoices(database: typeof db, workspaceId: string, fi
   return Number(result?.count ?? 0);
 }
 
-export async function findInvoiceById(database: typeof db, workspaceId: string, invoiceId: string) {
-  const [row] = await database.select().from(erpInvoices).where(and(eq(erpInvoices.id, invoiceId), eq(erpInvoices.workspaceId, workspaceId))).limit(1);
+export async function findInvoiceById(database: typeof db, workspaceId: string, invoiceId: string, lock = false) {
+  const query = database.select().from(erpInvoices).where(and(eq(erpInvoices.id, invoiceId), eq(erpInvoices.workspaceId, workspaceId), lock ? isNull(erpInvoices.archivedAt) : undefined)).limit(1);
+  const [row] = await (lock ? query.for("update") : query);
   if (!row) return undefined;
   const [lines, payments] = await Promise.all([
     database.select().from(erpInvoiceItems).where(eq(erpInvoiceItems.invoiceId, invoiceId)).orderBy(erpInvoiceItems.sortOrder),
-    database.select().from(erpPayments).where(eq(erpPayments.invoiceId, invoiceId)).orderBy(desc(erpPayments.createdAt)),
+    database.select().from(erpPayments).where(and(eq(erpPayments.workspaceId, workspaceId), eq(erpPayments.invoiceId, invoiceId))).orderBy(desc(erpPayments.createdAt)),
   ]);
   return { ...row, lines, payments };
 }
 
 export async function getInvoiceNumberSequence(database: typeof db, workspaceId: string): Promise<number> {
-  const [row] = await database.select({ value: sql<number>`coalesce(max(cast(substring(${erpInvoices.number} from 5) as integer)), 0)` }).from(erpInvoices).where(and(eq(erpInvoices.workspaceId, workspaceId), sql`${erpInvoices.number} ~ '^INV-[0-9]+$'`));
+  const [row] = await database.select({ value: sql<string>`coalesce(max(cast(substring(${erpInvoices.number} from 5) as bigint)), 0)` }).from(erpInvoices).where(and(eq(erpInvoices.workspaceId, workspaceId), sql`${erpInvoices.number} ~ '^INV-[0-9]+$'`));
   return Number(row?.value ?? 0);
 }
 
@@ -1051,21 +1070,22 @@ export async function insertPaymentRecord(database: typeof db, input: { workspac
   return row!;
 }
 
-export async function findPaymentById(database: typeof db, workspaceId: string, paymentId: string): Promise<PaymentRecord | undefined> {
-  const [row] = await database
+export async function findPaymentById(database: typeof db, workspaceId: string, paymentId: string, lock = false): Promise<PaymentRecord | undefined> {
+  const query = database
     .select()
     .from(erpPayments)
     .where(and(eq(erpPayments.id, paymentId), eq(erpPayments.workspaceId, workspaceId)))
     .limit(1);
+  const [row] = await (lock ? query.for("update") : query);
   return row;
 }
 
-export async function sumRecordedPaymentsForInvoice(database: typeof db, workspaceId: string, invoiceId: string): Promise<number> {
+export async function sumRecordedPaymentsForInvoice(database: typeof db, workspaceId: string, invoiceId: string): Promise<string> {
   const [result] = await database
     .select({ total: sql<string>`coalesce(sum(${erpPayments.amount}), 0)` })
     .from(erpPayments)
     .where(and(eq(erpPayments.workspaceId, workspaceId), eq(erpPayments.invoiceId, invoiceId), eq(erpPayments.status, "recorded")));
-  return Number(result?.total ?? 0);
+  return result?.total ?? "0.00";
 }
 
 export async function voidPaymentRecord(database: typeof db, workspaceId: string, paymentId: string) {

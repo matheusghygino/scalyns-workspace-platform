@@ -1,11 +1,26 @@
 import { requirePermission } from "../../shared/http/middleware.js";
 import { readJson, type Router } from "../../shared/http/router.js";
-import { archiveInvoiceRecord as archiveInvoice } from "./erp.repository.js";
 import type { RequestContext } from "../../shared/http/context.js";
-import { acceptQuote, archiveCustomer, archiveExpense, archiveExpenseCategory, archiveItem, archiveItemCategory, archiveVendor, cancelExpense, cancelOrder, cancelQuote, checkSkuAvailability, confirmOrder, convertQuoteToOrder, createCustomer, createExpense, createExpenseCategory, createInventoryMovement, createInvoice, createItem, createItemCategory, createOrder, createQuote, createVendor, deleteOrder, deleteQuote, fulfillOrder, getCustomer, getErpDashboard, getErpReport, getErpReportCsv, getErpSettings, getExpense, getInvoice, getItem, getItemCategory, getNextSku, getOrder, getQuote, getVendor, issueInvoice, listCustomers, listExpenseCategories, listExpenses, listInventory, listInvoices, listItemCategories, listItems, listOrders, listQuotes, listVendors, payExpense, recordPayment, rejectQuote, sendQuote, updateCustomer, updateErpSettings, updateExpense, updateExpenseCategory, updateInvoice, updateItem, updateItemCategory, updateOrder, updateQuote, updateVendor, voidInvoice, voidPayment } from "./erp.service.js";
+import { getErpDashboardAnalytics, getErpDashboardDetails } from "./erp.dashboard.repository.js";
+import { erpDashboardDetailsSchema, erpDashboardQuerySchema } from "./erp.dashboard.validators.js";
+import { acceptQuote, archiveCustomer, archiveExpense, archiveExpenseCategory, archiveItem, archiveItemCategory, archiveVendor, cancelExpense, cancelOrder, cancelQuote, checkSkuAvailability, confirmOrder, convertQuoteToOrder, createCustomer, createExpense, createExpenseCategory, createInventoryMovement, createInvoice, createItem, createItemCategory, createOrder, createQuote, createVendor, deleteInvoice, deleteOrder, deleteQuote, fulfillOrder, getCustomer, getErpDashboard, getErpReport, getErpReportCsv, getErpSettings, getExpense, getInvoice, getItem, getItemCategory, getNextSku, getOrder, getQuote, getVendor, issueInvoice, listCustomers, listExpenseCategories, listExpenses, listInventory, listInvoices, listItemCategories, listItems, listOrders, listQuotes, listVendors, payExpense, recordPayment, rejectQuote, sendQuote, updateCustomer, updateErpSettings, updateExpense, updateExpenseCategory, updateInvoice, updateItem, updateItemCategory, updateOrder, updateQuote, updateVendor, voidInvoice, voidPayment } from "./erp.service.js";
 import { cancelExpenseSchema, checkSkuQuerySchema, createCustomerSchema, createExpenseCategorySchema, createExpenseSchema, createInventoryMovementSchema, createInvoiceSchema, createItemCategorySchema, createItemSchema, createOrderSchema, createQuoteSchema, createVendorSchema, erpReportQuerySchema, listCustomersQuerySchema, listExpensesQuerySchema, listInventoryQuerySchema, listInvoicesQuerySchema, listItemsQuerySchema, listOrdersQuerySchema, listQuotesQuerySchema, listVendorsQuerySchema, nextSkuQuerySchema, payExpenseSchema, recordPaymentSchema, rejectQuoteSchema, updateCustomerSchema, updateErpSettingsSchema, updateExpenseCategorySchema, updateExpenseSchema, updateInvoiceSchema, updateItemCategorySchema, updateItemSchema, updateOrderSchema, updateQuoteSchema, updateVendorSchema, voidInvoiceSchema } from "./erp.validators.js";
 
 export function registerErpRoutes(router: Router): void {
+  router.add("GET", "/erp/dashboard/analytics", async (context) => {
+    await requirePermission(context, "erp.view.workspace");
+    await requirePermission(context, "erp.view_financial_reports");
+    const query = erpDashboardQuerySchema.parse(Object.fromEntries(context.url.searchParams));
+    return { dashboard: await getErpDashboardAnalytics(context.db, context.workspace!.id, query) };
+  });
+
+  router.add("GET", "/erp/dashboard/details", async (context) => {
+    await requirePermission(context, "erp.view.workspace");
+    await requirePermission(context, "erp.view_financial_reports");
+    const query = erpDashboardDetailsSchema.parse(Object.fromEntries(context.url.searchParams));
+    return getErpDashboardDetails(context.db, context.workspace!.id, query);
+  });
+
   router.add("GET", "/erp/dashboard", async (context) => {
     await requirePermission(context, "erp.view.workspace");
     return getErpDashboard(context.db, actor(context));
@@ -257,7 +272,7 @@ export function registerErpRoutes(router: Router): void {
 
   router.add("DELETE", "/erp/invoices/:id", async (context) => {
     await requirePermission(context, "erp.edit_order");
-    await archiveInvoice(context.db, context.params.id!, actor(context).workspaceId);
+    await deleteInvoice(context.db, context.params.id!, actor(context));
     return { ok: true };
   });
 

@@ -1,0 +1,18 @@
+# Optional RC overlay. Applying it is an operator action after backup/homologation.
+# Keep API and worker on the same candidate image. Stable base manifest stays independent.
+services:
+  scalyns_api:
+    image: ${SCALYNS_API_TEST_IMAGE:-matheushygino/scalyns-api:v1.10.0-rc.1}
+    environment:
+      INTEGRATION_HUB_ENABLED: "true"
+      INTEGRATION_RUNTIME_ENABLED: ${INTEGRATION_RUNTIME_ENABLED:-false}
+      WORKSPACE_PUBLIC_URL: ${WORKSPACE_PUBLIC_URL:-}
+  scalyns_worker:
+    image: ${SCALYNS_API_TEST_IMAGE:-matheushygino/scalyns-api:v1.10.0-rc.1}
+    environment:
+      INTEGRATION_POLL_INTERVAL_MS: ${INTEGRATION_POLL_INTERVAL_MS:-15000}
+  scalyns_crm_web:
+    image: ${SCALYNS_CRM_TEST_IMAGE:-matheushygino/scalyns-crm-web:v1.10.0-rc.1}
+    environment:
+      SCALYNS_API_URL: /api
+      SCALYNS_PLATFORM_URL: ${WORKSPACE_PUBLIC_URL:-}

@@ -7,9 +7,9 @@ import { createOrganizationSchema, listOrganizationsQuerySchema, updateOrganizat
 export function registerOrganizationRoutes(router: Router): void {
   router.add("GET", "/organizations", async (context) => {
     await requireWorkspace(context);
-    await requireContactPermission(context, "read");
+    const scope = await requireContactPermission(context, "read");
     const filters = listOrganizationsQuerySchema.parse(Object.fromEntries(context.url.searchParams));
-    return { organizations: await listOrganizations(context.db, context.workspace!.id, filters) };
+    return { organizations: await listOrganizations(context.db, context.workspace!.id, filters, { membershipId: context.workspace!.membership.id, scope }) };
   });
 
   router.add("POST", "/organizations", async (context) => {
@@ -20,21 +20,21 @@ export function registerOrganizationRoutes(router: Router): void {
 
   router.add("GET", "/organizations/:id", async (context) => {
     await requireWorkspace(context);
-    await requireContactPermission(context, "read");
-    return { organization: await getOrganization(context.db, context.workspace!.id, context.params.id!) };
+    const scope = await requireContactPermission(context, "read");
+    return { organization: await getOrganization(context.db, context.workspace!.id, context.params.id!, { membershipId: context.workspace!.membership.id, scope }) };
   });
 
   router.add("PATCH", "/organizations/:id", async (context) => {
     await requireWorkspace(context);
-    await requireContactPermission(context, "update");
+    const scope = await requireContactPermission(context, "update");
     const input = updateOrganizationSchema.parse(await readJson(context.request));
-    return { organization: await updateOrganization(context.db, context.params.id!, input, { membershipId: context.workspace!.membership.id, userId: context.auth!.user.id, workspaceId: context.workspace!.id }) };
+    return { organization: await updateOrganization(context.db, context.params.id!, input, { membershipId: context.workspace!.membership.id, scope, userId: context.auth!.user.id, workspaceId: context.workspace!.id }) };
   });
 
   router.add("DELETE", "/organizations/:id", async (context) => {
     await requireWorkspace(context);
-    await requireContactPermission(context, "archive");
-    await archiveOrganization(context.db, context.params.id!, { membershipId: context.workspace!.membership.id, userId: context.auth!.user.id, workspaceId: context.workspace!.id });
+    const scope = await requireContactPermission(context, "archive");
+    await archiveOrganization(context.db, context.params.id!, { membershipId: context.workspace!.membership.id, scope, userId: context.auth!.user.id, workspaceId: context.workspace!.id });
     return { ok: true };
   });
 }

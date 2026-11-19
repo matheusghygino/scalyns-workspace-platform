@@ -1,5 +1,6 @@
 import { and, count, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { contactAddresses, contactEmails, contactPhones, contactTags, contacts, organizations, users, workspaceMemberships, type db } from "@scalyns/db";
+import { phoneMatchKeySql } from "../../shared/phone.js";
 
 export interface ContactVisibility {
   membershipIds: string[] | null;
@@ -14,6 +15,7 @@ export interface ContactListFilters {
   search?: string;
   tag?: string;
   type?: "person" | "organization";
+  searchRelations?: boolean;
 }
 
 export async function findContacts(database: typeof db, visibility: ContactVisibility, filters: ContactListFilters) {
@@ -22,7 +24,7 @@ export async function findContacts(database: typeof db, visibility: ContactVisib
   const rows = await database
     .select({ contact: contacts, createdBy: { email: users.email, id: users.id, name: users.name }, organization: organizations })
     .from(contacts)
-    .leftJoin(organizations, eq(contacts.organizationId, organizations.id))
+    .leftJoin(organizations, and(eq(contacts.organizationId, organizations.id), eq(organizations.workspaceId, visibility.workspaceId), isNull(organizations.archivedAt)))
     .leftJoin(workspaceMemberships, eq(contacts.createdByMembershipId, workspaceMemberships.id))
     .leftJoin(users, eq(workspaceMemberships.userId, users.id))
     .where(and(...conditions))
@@ -36,7 +38,7 @@ export async function findContacts(database: typeof db, visibility: ContactVisib
 
   const contactIds = rows.map((row) => row.contact.id);
   const [tagRows, addressRows] = await Promise.all([
-    database.select().from(contactTags).where(inArray(contactTags.contactId, contactIds)),
+    database.select().from(contactTags).where(and(eq(contactTags.workspaceId, visibility.workspaceId), inArray(contactTags.contactId, contactIds))),
     database.select().from(contactAddresses).where(inArray(contactAddresses.contactId, contactIds)),
   ]);
 
@@ -48,7 +50,7 @@ export async function findContacts(database: typeof db, visibility: ContactVisib
 }
 
 export async function countContacts(database: typeof db, visibility: ContactVisibility, filters: Omit<ContactListFilters, "limit" | "page">) {
-  const [row] = await database.select({ count: count() }).from(contacts).leftJoin(organizations, eq(contacts.organizationId, organizations.id)).where(and(...contactConditions(visibility, { ...filters, limit: 1, page: 1 })));
+  const [row] = await database.select({ count: count() }).from(contacts).leftJoin(organizations, and(eq(contacts.organizationId, organizations.id), eq(organizations.workspaceId, visibility.workspaceId), isNull(organizations.archivedAt))).where(and(...contactConditions(visibility, { ...filters, limit: 1, page: 1 })));
   return row?.count ?? 0;
 }
 
@@ -56,7 +58,7 @@ export async function findContactById(database: typeof db, visibility: ContactVi
   const [row] = await database
     .select({ contact: contacts, createdBy: { email: users.email, id: users.id, name: users.name }, organization: organizations })
     .from(contacts)
-    .leftJoin(organizations, eq(contacts.organizationId, organizations.id))
+    .leftJoin(organizations, and(eq(contacts.organizationId, organizations.id), eq(organizations.workspaceId, visibility.workspaceId), isNull(organizations.archivedAt)))
     .leftJoin(workspaceMemberships, eq(contacts.createdByMembershipId, workspaceMemberships.id))
     .leftJoin(users, eq(workspaceMemberships.userId, users.id))
     .where(and(eq(contacts.id, contactId), ...contactConditions(visibility, { page: 1, limit: 1 })))
@@ -70,7 +72,7 @@ export async function findContactById(database: typeof db, visibility: ContactVi
     database.select().from(contactEmails).where(eq(contactEmails.contactId, contactId)),
     database.select().from(contactPhones).where(eq(contactPhones.contactId, contactId)),
     database.select().from(contactAddresses).where(eq(contactAddresses.contactId, contactId)),
-    database.select().from(contactTags).where(eq(contactTags.contactId, contactId)),
+    database.select().from(contactTags).where(and(eq(contactTags.contactId, contactId), eq(contactTags.workspaceId, visibility.workspaceId))),
   ]);
 
   return { ...row, emails, phones, addresses, tags: tags.map((tag) => tag.tag) };
@@ -96,7 +98,11 @@ export async function findContactDuplicates(database: typeof db, workspaceId: st
   }
 
   if (phones.length > 0) {
-    duplicateConditions.push(or(inArray(contacts.primaryPhone, phones), sql`exists (select 1 from contact_phones cp where cp.contact_id = ${contacts.id} and regexp_replace(cp.phone, '[^0-9]+', '', 'g') in (${sql.join(phones.map((phone) => sql`${phone}`), sql`, `)}))`)!);
+    const keys = sql.join(phones.map((phone) => sql`${phone}`), sql`, `);
+    duplicateConditions.push(or(
+      sql`${phoneMatchKeySql(contacts.primaryPhone)} in (${keys})`,
+      sql`exists (select 1 from contact_phones cp where cp.contact_id = ${contacts.id} and ${phoneMatchKeySql(sql`cp.phone`)} in (${keys}))`,
+    )!);
   }
 
   if (input.fullName && input.organizationId) {
@@ -227,7 +233,7 @@ function contactConditions(visibility: ContactVisibility, filters: ContactListFi
   }
 
   if (filters.search) {
-    conditions.push(or(ilike(contacts.fullName, `%${filters.search}%`), ilike(contacts.primaryEmail, `%${filters.search}%`), ilike(contacts.primaryPhone, `%${filters.search}%`), ilike(organizations.name, `%${filters.search}%`))!);
+    conditions.push(or(ilike(contacts.fullName, `%${filters.search}%`), ilike(contacts.primaryEmail, `%${filters.search}%`), ilike(contacts.primaryPhone, `%${filters.search}%`), filters.searchRelations === false ? undefined : ilike(organizations.name, `%${filters.search}%`))!);
   }
 
   return conditions;

@@ -10,6 +10,7 @@ import { createContact, listContacts } from "../contacts/contacts.service.js";
 import { createLead } from "../pipelines/pipeline.service.js";
 import { parseSlackLeadFields } from "./slack.parser.js";
 import { getSlackBotToken, listSlackChannels, findSlackInstallByTeam, postSlackMessage, verifySlackSignature } from "./slack.service.js";
+import { assertIntegrationUse } from "../integrations/integration.policy.js";
 
 interface SlackEventPayload {
   challenge?: string;
@@ -48,7 +49,7 @@ export function registerSlackRoutes(router: Router): void {
 
   router.add("POST", "/connectors/slack/events", async (context) => {
     const rawBody = await readRawBody(context.request, context.env.maxJsonBodyBytes);
-    await verifySlackEventSignature(context.db, {
+    const verifiedSignature = await verifySlackEventSignature(context.db, {
       rawBody,
       signature: context.request.headers["x-slack-signature"]?.toString(),
       signingSecret: context.env.slackSigningSecret,
@@ -81,6 +82,10 @@ export function registerSlackRoutes(router: Router): void {
 
     const install = await findSlackInstallByTeam(context.db, payload.team_id);
     if (!install) throw forbidden("slack_install_not_found");
+    // A signature from another workspace's custom Slack app cannot authorize this installation.
+    const usesEnvironmentSecret = !readSlackSigningSecret(install.config.config, context.env.secretsEncryptionKey);
+    if (!verifiedSignature.connectionIds.has(install.config.id) && !(verifiedSignature.environment && usesEnvironmentSecret)) throw forbidden("slack_signature_install_mismatch");
+    await assertIntegrationUse(context.db, install.config.workspaceId, install.config.id, "slack.receive");
     const inboundConfig = install.settings.crm.inboundLeads;
     if (!inboundConfig.enabled) {
       console.log("[slack] ignored disabled inbound", { channel: event.channel, teamId: payload.team_id });
@@ -164,23 +169,30 @@ export function registerSlackRoutes(router: Router): void {
 }
 
 async function verifySlackEventSignature(database: typeof db, input: { rawBody: string; secretsEncryptionKey?: string; signingSecret?: string; signature?: string; timestamp?: string }) {
-  const secrets = [input.signingSecret, ...await listConfiguredSlackSigningSecrets(database, input.secretsEncryptionKey)].filter((value): value is string => Boolean(value));
-  let lastError: unknown;
-  for (const signingSecret of secrets) {
+  const sources: Array<{ connectionId: string | null; secret: string }> = [];
+  if (input.signingSecret) sources.push({ connectionId: null, secret: input.signingSecret });
+  const configs = await database.select().from(connectorConfigs).where(eq(connectorConfigs.connectorKey, "slack"));
+  for (const config of configs) {
     try {
-      verifySlackSignature({ rawBody: input.rawBody, signature: input.signature, signingSecret, timestamp: input.timestamp });
-      return;
+      const secret = readSlackSigningSecret(config.config, input.secretsEncryptionKey);
+      if (secret) sources.push({ connectionId: config.id, secret });
+    } catch { /* A broken credential in another installation cannot authorize or break this one. */ }
+  }
+  const verified = { connectionIds: new Set<string>(), environment: false };
+  let lastError: unknown;
+  for (const source of sources) {
+    try {
+      verifySlackSignature({ rawBody: input.rawBody, signature: input.signature, signingSecret: source.secret, timestamp: input.timestamp });
+      if (source.connectionId) verified.connectionIds.add(source.connectionId);
+      else verified.environment = true;
     } catch (error) {
       lastError = error;
     }
   }
+  if (verified.environment || verified.connectionIds.size) return verified;
   if (lastError) throw lastError;
   verifySlackSignature({ rawBody: input.rawBody, signature: input.signature, signingSecret: undefined, timestamp: input.timestamp });
-}
-
-async function listConfiguredSlackSigningSecrets(database: typeof db, secretsEncryptionKey?: string) {
-  const configs = await database.select().from(connectorConfigs).where(eq(connectorConfigs.connectorKey, "slack"));
-  return configs.map((config) => readSlackSigningSecret(config.config, secretsEncryptionKey)).filter((value): value is string => Boolean(value));
+  throw forbidden("slack_signature_required");
 }
 
 async function findLeadBySlackMessage(database: typeof db, workspaceId: string, messageTs: string) {

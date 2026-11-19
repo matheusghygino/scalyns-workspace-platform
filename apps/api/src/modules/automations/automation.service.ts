@@ -1,10 +1,16 @@
 import { renderTemplate } from "@scalyns/email";
-import { automationEventLogs, automationFlows, automationRuns, contacts, emailTemplates, leads, webhookEndpoints, type db } from "@scalyns/db";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { aiRules, automationEventLogs, automationFlows, automationRunSteps, automationRuns, communicationChannels, connectorConfigs, contacts, emailAccounts, emailTemplates, leads, marketingSequences, pipelineStages, pipelines, users, webhookEndpoints, workspaceMemberships, type db } from "@scalyns/db";
+import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 
-import { notFound } from "../../shared/http/errors.js";
+import { badRequest, conflict, notFound } from "../../shared/http/errors.js";
+import { hasPermission } from "../../shared/rbac/permission-checks.js";
+import { canReadResource, resolveResourceAccess } from "../../shared/rbac/resource-access.js";
+import { integrationReadWhere } from "../integrations/integration.policy.js";
+import { automationDefinitionSchema, type AutomationDefinition } from "./automation.definition.js";
+import { automationDefinitionForFlow } from "./automation.events.js";
+import { isValidTimezone, nextAutomationSchedule } from "./automation.schedule.js";
 import { createAuditLog } from "../audit/audit.repository.js";
-import { sendDirectEmail } from "../email/email.service.js";
+import { listEmailAccounts, sendDirectEmail } from "../email/email.service.js";
 import { createLeadStageMovement, findStageById, updateLeadRecord } from "../pipelines/pipeline.repository.js";
 import type { CreateAutomationInput, CreateWebhookInput, UpdateAutomationInput, UpdateWebhookInput } from "./automation.validators.js";
 
@@ -13,8 +19,48 @@ type AutomationActor = { membershipId: string; userId: string; workspaceId: stri
 type WorkflowGraph = { edges?: Array<{ from?: string; to?: string }>; nodes?: WorkflowNode[] };
 type WorkflowNode = { config?: Record<string, unknown>; id?: string; kind?: string; type?: string };
 
+export function automationDefinitionForResponse(definition: AutomationDefinition | null) {
+  if (!definition) return null;
+  const redactStep = (step: AutomationDefinition["steps"][number]): AutomationDefinition["steps"][number] => step.type === "http_request" ? { ...step, config: { ...step.config, ...(step.config.secret ? { secret: "********" } : {}) } } : step.type === "branch" ? { ...step, config: { ...step.config, then: step.config.then.map(redactStep as never), else: step.config.else.map(redactStep as never) } } : step;
+  return { ...definition, steps: definition.steps.map(redactStep) };
+}
+
+export function automationDto<T extends { actions: Array<Record<string, unknown>>; definition: Record<string, unknown>; triggerConfig: Record<string, unknown>; triggerType: string }>(flow: T) {
+  return { ...flow, definition: automationDefinitionForResponse(automationDefinitionForFlow(flow)), engine: flow.triggerConfig.engine === "v2" ? "v2" : "legacy" };
+}
+
+function restoreDefinitionSecrets(incoming: AutomationDefinition, existing: AutomationDefinition | null) {
+  if (!existing) return incoming;
+  const secrets = new Map<string, string>();
+  const collect = (steps: AutomationDefinition["steps"]) => { for (const step of steps) { if (step.type === "http_request" && typeof step.config.secret === "string") secrets.set(step.id, step.config.secret); if (step.type === "branch") { collect(step.config.then as never); collect(step.config.else as never); } } };
+  collect(existing.steps);
+  const restoreStep = (step: AutomationDefinition["steps"][number]): AutomationDefinition["steps"][number] => {
+    if (step.type === "branch") return { ...step, config: { ...step.config, then: step.config.then.map(restoreStep as never), else: step.config.else.map(restoreStep as never) } };
+    if (step.type !== "http_request" || (step.config.secret && step.config.secret !== "********")) return step;
+    return { ...step, config: { ...step.config, ...(secrets.has(step.id) ? { secret: secrets.get(step.id) } : {}) } };
+  };
+  return { ...incoming, steps: incoming.steps.map(restoreStep) };
+}
+
 export async function listAutomations(database: typeof db, actor: Actor) {
-  return database.select().from(automationFlows).where(and(eq(automationFlows.workspaceId, actor.workspaceId), isNull(automationFlows.archivedAt))).orderBy(desc(automationFlows.createdAt));
+  const flows = await database.select().from(automationFlows).where(and(eq(automationFlows.workspaceId, actor.workspaceId), isNull(automationFlows.archivedAt))).orderBy(desc(automationFlows.createdAt));
+  const statRows = await database.select({
+    automationId: automationRuns.automationId,
+    lastRunAt: sql<string | null>`max(${automationRuns.createdAt})`,
+    runCount: count(),
+  }).from(automationRuns).where(eq(automationRuns.workspaceId, actor.workspaceId)).groupBy(automationRuns.automationId);
+  const stats = new Map(statRows.map((row) => [row.automationId, { lastRunAt: row.lastRunAt, runCount: Number(row.runCount) }]));
+  return flows.map((flow) => ({ ...automationDto(flow), stats: stats.get(flow.id) ?? { lastRunAt: null, runCount: 0 } }));
+}
+
+export async function listRecentAutomationRuns(database: typeof db, workspaceId: string, limit = 30) {
+  const rows = await database.select({ automationName: automationFlows.name, run: automationRuns })
+    .from(automationRuns)
+    .leftJoin(automationFlows, eq(automationRuns.automationId, automationFlows.id))
+    .where(eq(automationRuns.workspaceId, workspaceId))
+    .orderBy(desc(automationRuns.createdAt))
+    .limit(limit);
+  return rows.map((row) => ({ ...row.run, automationName: row.automationName ?? null }));
 }
 
 export async function getAutomation(database: typeof db, id: string, actor: Actor) {
@@ -23,14 +69,81 @@ export async function getAutomation(database: typeof db, id: string, actor: Acto
   return flow;
 }
 
+export async function getAutomationDto(database: typeof db, id: string, actor: Actor) {
+  return automationDto(await getAutomation(database, id, actor));
+}
+
+export async function automationOptions(database: typeof db, actor: Actor) {
+  const access = await resolveResourceAccess(database, actor.workspaceId, actor.membershipId);
+  const can = (permission: string) => hasPermission(access.permissions, permission);
+  const pipelineRows = await database.select().from(pipelines).where(and(eq(pipelines.workspaceId, actor.workspaceId), isNull(pipelines.archivedAt))).orderBy(asc(pipelines.name));
+  const visiblePipelines = pipelineRows.filter((pipeline) => canReadResource(access, pipeline));
+  const stages = visiblePipelines.length ? await database.select({ id: pipelineStages.id, name: pipelineStages.name, pipelineId: pipelineStages.pipelineId, type: pipelineStages.type, order: pipelineStages.order }).from(pipelineStages).where(and(eq(pipelineStages.workspaceId, actor.workspaceId), inArray(pipelineStages.pipelineId, visiblePipelines.map((pipeline) => pipeline.id)), isNull(pipelineStages.archivedAt))).orderBy(asc(pipelineStages.order)) : [];
+  const accounts = can("email.accounts.read.workspace") || can("email.messages.send.self") ? await listEmailAccounts(database, actor) : [];
+  const templates = can("email.templates.read.workspace") ? await database.select({ id: emailTemplates.id, name: emailTemplates.name, subject: emailTemplates.subject }).from(emailTemplates).where(and(eq(emailTemplates.workspaceId, actor.workspaceId), isNull(emailTemplates.archivedAt))).orderBy(asc(emailTemplates.name)).limit(200) : [];
+  const channels = await database.select({ id: communicationChannels.id, label: communicationChannels.label, address: communicationChannels.address, provider: communicationChannels.provider }).from(communicationChannels).where(and(eq(communicationChannels.workspaceId, actor.workspaceId), eq(communicationChannels.provider, "quo"), isNull(communicationChannels.archivedAt), integrationReadWhere(actor.workspaceId, "communications.read", communicationChannels.connectorConfigId)));
+  const slack = await database.select({ id: connectorConfigs.id, label: connectorConfigs.label }).from(connectorConfigs).where(and(eq(connectorConfigs.workspaceId, actor.workspaceId), eq(connectorConfigs.connectorKey, "slack"), eq(connectorConfigs.status, "connected"), eq(connectorConfigs.enabled, true), isNull(connectorConfigs.disconnectedAt))).orderBy(asc(connectorConfigs.label));
+  const rules = can("ai.analyses.read") ? await database.select({ id: aiRules.id, name: aiRules.name }).from(aiRules).where(eq(aiRules.workspaceId, actor.workspaceId)).orderBy(asc(aiRules.name)).limit(200) : [];
+  const members = can("memberships.read.workspace") ? await database.select({ id: workspaceMemberships.id, name: users.name, email: users.email }).from(workspaceMemberships).innerJoin(users, eq(workspaceMemberships.userId, users.id)).where(and(eq(workspaceMemberships.workspaceId, actor.workspaceId), eq(workspaceMemberships.status, "active"), isNull(workspaceMemberships.archivedAt))).orderBy(asc(users.name)).limit(200) : [];
+  const sequenceOptions = can("email.sequences.read.workspace") ? await database.select({ id: marketingSequences.id, name: marketingSequences.name, status: marketingSequences.status }).from(marketingSequences).where(and(eq(marketingSequences.workspaceId, actor.workspaceId), isNull(marketingSequences.archivedAt))).orderBy(asc(marketingSequences.name)).limit(200) : [];
+  return {
+    pipelines: visiblePipelines.map((pipeline) => ({ id: pipeline.id, name: pipeline.name })),
+    stages,
+    emailAccounts: accounts.map((account) => ({ id: account.id, label: account.displayName ? `${account.displayName} <${account.email}>` : account.email })),
+    emailTemplates: templates,
+    channels: channels.map((channel) => ({ id: channel.id, label: `${channel.label}${channel.address ? ` ? ${channel.address}` : ""}` })),
+    slackConnections: slack,
+    aiRules: rules,
+    members,
+    marketingSequences: sequenceOptions,
+  };
+}
+
 export async function createAutomation(database: typeof db, input: CreateAutomationInput, actor: Actor) {
-  const [flow] = await database.insert(automationFlows).values({ ...input, createdByMembershipId: actor.membershipId, updatedByMembershipId: actor.membershipId, workspaceId: actor.workspaceId }).returning();
-  return flow;
+  if (input.definition) await validateAutomationDefinition(database, actor.workspaceId, input.definition, input.status === "active");
+  const [flow] = await database.insert(automationFlows).values({
+    ...input,
+    actions: input.definition ? [] : input.actions,
+    conditions: input.definition ? [] : input.conditions,
+    definition: input.definition ?? {},
+    triggerConfig: input.definition ? { engine: "v2" } : input.triggerConfig,
+    triggerType: input.definition?.trigger.type ?? input.triggerType!,
+    runAsMembershipId: actor.membershipId,
+    activatedAt: input.status === "active" ? new Date() : null,
+    nextRunAt: input.status === "active" ? nextAutomationSchedule(input.definition ?? null) : null,
+    version: 1,
+    createdByMembershipId: actor.membershipId,
+    updatedByMembershipId: actor.membershipId,
+    workspaceId: actor.workspaceId,
+  }).returning();
+  return flow!;
 }
 
 export async function updateAutomation(database: typeof db, id: string, input: UpdateAutomationInput, actor: Actor) {
-  await getAutomation(database, id, actor);
-  const [flow] = await database.update(automationFlows).set({ ...input, updatedAt: new Date(), updatedByMembershipId: actor.membershipId }).where(and(eq(automationFlows.id, id), eq(automationFlows.workspaceId, actor.workspaceId))).returning();
+  const existing = await getAutomation(database, id, actor);
+  if (input.expectedVersion !== undefined && input.expectedVersion !== existing.version) throw conflict("automation_changed");
+  if (input.definition) input = { ...input, definition: restoreDefinitionSecrets(input.definition, automationDefinitionForFlow(existing)) };
+  const activatingV2 = input.status === "active" && existing.triggerConfig.engine === "v2";
+  const definitionToActivate = input.definition ?? (activatingV2 ? automationDefinitionForFlow(existing) : null);
+  if (input.definition) await validateAutomationDefinition(database, actor.workspaceId, input.definition, input.status === "active");
+  else if (activatingV2) {
+    if (!definitionToActivate) throw badRequest("automation_definition_invalid");
+    await validateAutomationDefinition(database, actor.workspaceId, definitionToActivate, true);
+  }
+  const { expectedVersion: _expectedVersion, ...values } = input;
+  void _expectedVersion;
+  const activates = input.status === "active" && existing.status !== "active";
+  const [flow] = await database.update(automationFlows).set({
+    ...values,
+    ...(input.definition ? { actions: [], conditions: [], definition: input.definition, triggerConfig: { engine: "v2" }, triggerType: input.definition.trigger.type } : {}),
+    runAsMembershipId: existing.runAsMembershipId ?? actor.membershipId,
+    activatedAt: activates ? existing.activatedAt ?? new Date() : existing.activatedAt,
+    nextRunAt: (input.status === "active" || (input.status === undefined && existing.status === "active")) ? (activatingV2 || input.definition ? nextAutomationSchedule(definitionToActivate) : existing.nextRunAt ?? nextAutomationSchedule(definitionToActivate)) : existing.nextRunAt,
+    version: existing.version + 1,
+    updatedAt: new Date(),
+    updatedByMembershipId: actor.membershipId,
+  }).where(and(eq(automationFlows.id, id), eq(automationFlows.workspaceId, actor.workspaceId), eq(automationFlows.version, existing.version))).returning();
+  if (!flow) throw conflict("automation_changed");
   return flow;
 }
 
@@ -46,6 +159,13 @@ export async function setAutomationStatus(database: typeof db, id: string, statu
 export async function listAutomationRuns(database: typeof db, automationId: string, actor: Actor) {
   await getAutomation(database, automationId, actor);
   return database.select().from(automationRuns).where(and(eq(automationRuns.workspaceId, actor.workspaceId), eq(automationRuns.automationId, automationId))).orderBy(desc(automationRuns.createdAt)).limit(50);
+}
+
+export async function getAutomationRun(database: typeof db, runId: string, actor: Actor) {
+  const [run] = await database.select().from(automationRuns).where(and(eq(automationRuns.id, runId), eq(automationRuns.workspaceId, actor.workspaceId))).limit(1);
+  if (!run) throw notFound("automation_run_not_found");
+  const steps = await database.select({ id: automationRunSteps.id, stepId: automationRunSteps.stepId, stepType: automationRunSteps.stepType, status: automationRunSteps.status, attempt: automationRunSteps.attempt, effectStarted: automationRunSteps.effectStarted, output: automationRunSteps.output, errorCode: automationRunSteps.errorCode, startedAt: automationRunSteps.startedAt, completedAt: automationRunSteps.completedAt }).from(automationRunSteps).where(and(eq(automationRunSteps.workspaceId, actor.workspaceId), eq(automationRunSteps.runId, runId))).orderBy(automationRunSteps.startedAt);
+  return { run: { ...run, definitionSnapshot: undefined }, steps };
 }
 
 export async function listWebhooks(database: typeof db, actor: Actor) {
@@ -91,6 +211,8 @@ export async function runLeadMovedAutomations(
   let lastLead: typeof leads.$inferSelect | null = null;
 
   for (const flow of flows) {
+    // Flows saved by the v2 engine are executed by the durable worker, never by this inline legacy path.
+    if (flow.triggerConfig.engine === "v2") continue;
     const graph = readGraph(flow.triggerConfig);
     const trigger = findMatchingLeadMovedTrigger(graph, event);
     if (!trigger) continue;
@@ -252,6 +374,68 @@ async function getEmailTemplate(database: typeof db, templateId: string, workspa
   const [template] = await database.select().from(emailTemplates).where(and(eq(emailTemplates.id, templateId), eq(emailTemplates.workspaceId, workspaceId), isNull(emailTemplates.archivedAt))).limit(1);
   if (!template) throw new Error("email_template_not_found");
   return template;
+}
+
+export async function validateAutomationDefinition(database: typeof db, workspaceId: string, definition: AutomationDefinition, activating = false) {
+  const parsed = automationDefinitionSchema.safeParse(definition);
+  if (!parsed.success) throw badRequest("automation_definition_invalid");
+  const value = parsed.data;
+  const allSteps = value.steps.flatMap((step) => step.type === "branch" ? [...step.config.then, ...step.config.else] : [step]);
+  const stageIds = [...new Set([
+    value.trigger.stageId, value.trigger.fromStageId,
+    ...allSteps.flatMap((step) => step.type === "move_stage" ? [step.config.stageId] : []),
+  ].filter((id): id is string => Boolean(id)))];
+  if (stageIds.length) {
+    const stages = await database.select({ id: pipelineStages.id, pipelineId: pipelineStages.pipelineId }).from(pipelineStages).where(and(eq(pipelineStages.workspaceId, workspaceId), inArray(pipelineStages.id, stageIds), isNull(pipelineStages.archivedAt)));
+    if (stages.length !== stageIds.length) throw badRequest("automation_stage_not_found");
+    const stageById = new Map(stages.map((stage) => [stage.id, stage]));
+    if (value.trigger.pipelineId && stages.some((stage) => stageIds.includes(stage.id) && [value.trigger.stageId, value.trigger.fromStageId].includes(stage.id) && stage.pipelineId !== value.trigger.pipelineId)) throw badRequest("automation_stage_pipeline_mismatch");
+    for (const step of allSteps) {
+      if (step.type !== "move_stage" || !step.config.pipelineId) continue;
+      if (stageById.get(step.config.stageId)?.pipelineId !== step.config.pipelineId) throw badRequest("automation_stage_pipeline_mismatch");
+    }
+  }
+  for (const step of allSteps) {
+    if (step.type === "send_email") {
+      const [account] = await database.select({ id: emailAccounts.id }).from(emailAccounts).where(and(eq(emailAccounts.id, step.config.accountId), eq(emailAccounts.workspaceId, workspaceId), isNull(emailAccounts.archivedAt))).limit(1);
+      if (!account) throw badRequest("automation_email_account_not_found");
+      if (step.config.templateId) {
+        const [template] = await database.select({ id: emailTemplates.id }).from(emailTemplates).where(and(eq(emailTemplates.id, step.config.templateId), eq(emailTemplates.workspaceId, workspaceId), isNull(emailTemplates.archivedAt))).limit(1);
+        if (!template) throw badRequest("automation_email_template_not_found");
+      }
+    }
+    if (step.type === "send_sms") {
+      const [channel] = await database.select({ id: communicationChannels.id }).from(communicationChannels).where(and(eq(communicationChannels.id, step.config.channelId), eq(communicationChannels.workspaceId, workspaceId), eq(communicationChannels.provider, "quo"), isNull(communicationChannels.archivedAt))).limit(1);
+      if (!channel) throw badRequest("automation_sms_channel_not_found");
+    }
+    if (step.type === "notify_slack" && step.config.connectionId) {
+      const [connection] = await database.select({ id: connectorConfigs.id }).from(connectorConfigs).where(and(eq(connectorConfigs.id, step.config.connectionId), eq(connectorConfigs.workspaceId, workspaceId), eq(connectorConfigs.connectorKey, "slack"))).limit(1);
+      if (!connection) throw badRequest("automation_slack_connection_not_found");
+    }
+    if (step.type === "run_ai_analysis") {
+      const [rule] = await database.select({ id: aiRules.id }).from(aiRules).where(and(eq(aiRules.id, step.config.ruleId), eq(aiRules.workspaceId, workspaceId))).limit(1);
+      if (!rule) throw badRequest("automation_ai_rule_not_found");
+    }
+    if (step.type === "enroll_in_sequence" || step.type === "cancel_sequence_enrollment") {
+      const [sequence] = await database.select({ id: marketingSequences.id, status: marketingSequences.status }).from(marketingSequences).where(and(eq(marketingSequences.id, step.config.sequenceId), eq(marketingSequences.workspaceId, workspaceId), isNull(marketingSequences.archivedAt))).limit(1);
+      if (!sequence) throw badRequest("automation_sequence_not_found");
+      if (activating && step.type === "enroll_in_sequence" && sequence.status !== "active") throw badRequest("automation_sequence_not_active");
+    }
+    if (step.type === "http_request") {
+      let url: URL;
+      try { url = new URL(step.config.url); } catch { throw badRequest("automation_webhook_url_invalid"); }
+      if (url.protocol !== "https:" || url.username || url.password || url.hostname === "localhost" || url.hostname.endsWith(".local")) throw badRequest("automation_webhook_url_invalid");
+    }
+  }
+  if (value.trigger.type === "schedule.daily") {
+    if (!value.trigger.time) throw badRequest("automation_schedule_time_required");
+    if (value.trigger.timezone && !isValidTimezone(value.trigger.timezone)) throw badRequest("automation_schedule_timezone_invalid");
+  }
+  if (activating) {
+    if (!value.steps.length) throw badRequest("automation_steps_required");
+    if (!["manual", "lead.created", "lead.moved", "lead.status_changed", "lead.field_changed", "activity.completed", "communication.inbound", "schedule.daily"].includes(value.trigger.type)) throw badRequest("automation_trigger_invalid");
+  }
+  return value;
 }
 
 async function recordAutomationRun(database: typeof db, automationId: string, status: string, event: { leadId: string }, workspaceId: string, output: Record<string, unknown>, error?: string) {

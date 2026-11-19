@@ -1,5 +1,4 @@
 import { index, integer, numeric, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
-import { erpItems } from "./erp-items.js";
 import { erpOrders } from "./erp-orders.js";
 
 export const erpOrderItems = pgTable(

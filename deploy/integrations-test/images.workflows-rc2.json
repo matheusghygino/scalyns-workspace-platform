@@ -1,0 +1,39 @@
+{
+  "created": "2026-10-29T12:59:40.522Z",
+  "platform": "linux/amd64",
+  "revision": "2889abddb0869815b5b2ea338e77772a01418f6e",
+  "sourceState": "working-tree",
+  "migration": "0049_automation_schedule",
+  "scope": "Workflows B1.2: durable wait, branch, daily schedule, daily limit, simulation, canvas reorder and branch secret redaction. CRM and API changed. Workspace UI unchanged.",
+  "images": [
+    {
+      "app": "crm-web",
+      "tag": "matheushygino/scalyns-crm-web:v1.13.0-rc.1",
+      "id": "sha256:81a15883e15299f25eef5933ac97f8671522ae343c138f7aaae08edc90fd6766",
+      "registry": "docker.io",
+      "published": true,
+      "indexDigest": "sha256:81a15883e15299f25eef5933ac97f8671522ae343c138f7aaae08edc90fd6766",
+      "platformDigest": "sha256:a0f5afc5193285a3edcb291b1d235d265042507c579bc9a8262f61335b053f7e"
+    },
+    {
+      "app": "api",
+      "tag": "matheushygino/scalyns-api:v1.13.0-rc.1",
+      "id": "sha256:b58ebdb6ebfcffd51496b3dce2a105b18dad800618f0abdfa66112bbce2c911d",
+      "registry": "docker.io",
+      "published": true,
+      "indexDigest": "sha256:b58ebdb6ebfcffd51496b3dce2a105b18dad800618f0abdfa66112bbce2c911d",
+      "platformDigest": "sha256:7209bdd163607b2080f75b37166153100cadac636decaaa4f009dd578ca59d5b"
+    }
+  ],
+  "unchanged": [
+    {
+      "app": "platform-web",
+      "tag": "matheushygino/scalyns-platform-web:v1.9.0-rc.1",
+      "indexDigest": "sha256:d129c5750169630d1857859672e06a9dbb80ec6632b44d2611458d338e66b490"
+    }
+  ],
+  "archive": {
+    "path": "C:\\Users\\Matheus\\AppData\\Local\\Temp\\opencode\\scalyns-workflows-v1.13.0-rc.1-final.tar",
+    "sha256": "018b45091ec446fa78a8f489b1d060e72703375f54439cb23d842805bd0f10d8"
+  }
+}

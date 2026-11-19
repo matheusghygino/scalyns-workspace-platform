@@ -1,12 +1,13 @@
 {
   "name": "@scalyns/platform-web",
-  "version": "0.0.0",
+  "version": "1.10.0-rc.2",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "vite build",
     "lint": "eslint .",
+    "test": "tsx --test src/workspace-model.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "clean": "rimraf dist .turbo"
   },

@@ -5,6 +5,7 @@ import { and, desc, eq } from "drizzle-orm";
 
 import { decryptSecret } from "../../shared/crypto/secrets.js";
 import { badRequest, forbidden } from "../../shared/http/errors.js";
+import { assertIntegrationUse } from "../integrations/integration.policy.js";
 
 export interface SlackConnectorConfig {
   crm: {
@@ -86,6 +87,9 @@ export async function listConnectedSlackInstalls(database: typeof db, workspaceI
 }
 
 export async function getSlackBotToken(database: typeof db, connectorConfigId: string, secretsEncryptionKey?: string) {
+  const [connection] = await database.select({ workspaceId: connectorConfigs.workspaceId }).from(connectorConfigs).where(eq(connectorConfigs.id, connectorConfigId)).limit(1);
+  if (!connection) throw badRequest("slack_install_not_found");
+  await assertIntegrationUse(database, connection.workspaceId, connectorConfigId, "slack.notify");
   const [token] = await database
     .select()
     .from(oauthTokens)

@@ -22,3 +22,9 @@ test("accepts organization with phone identifier", () => {
 
   assert.equal(parsed.primaryPhone, "123");
 });
+
+test("accepts a native organization sector", () => {
+  const parsed = createOrganizationSchema.parse({ name: "Acme", domain: "acme.com", sector: "Construction" });
+
+  assert.equal(parsed.sector, "Construction");
+});

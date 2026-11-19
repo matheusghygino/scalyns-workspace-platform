@@ -34,8 +34,24 @@ services:
       COOKIE_SECURE: "false"
       CSRF_SECRET: local-test-csrf-secret-change-before-real-deploy
       SECRETS_ENCRYPTION_KEY: local-test-secrets-encryption-key-32
+      INTERNAL_JOB_TOKEN: local-test-internal-job-token
       TRUSTED_ORIGINS: http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001
     command: sh -c "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"
+
+  worker:
+    image: matheushygino/scalyns-api:local-test
+    container_name: scalyns-worker-local-test
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      NODE_ENV: production
+      WORKER_NAME: scalyns-worker-local-test
+      INTERNAL_API_URL: http://api:4000
+      INTERNAL_JOB_TOKEN: local-test-internal-job-token
+      WORKER_POLL_INTERVAL_MS: 120000
+      WORKER_REQUEST_TIMEOUT_MS: 600000
+    command: pnpm --filter @scalyns/worker start
 
   crm-web:
     image: matheushygino/scalyns-crm-web:local-test

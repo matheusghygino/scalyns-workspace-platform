@@ -34,3 +34,5 @@ ERP V1 will not implement deep fiscal compliance or full accounting ledger.
 - [ERP Core Spec](../specs/10-erp-core.spec.md)
 - [ERP Invoicing And Receivables Spec](../specs/15-erp-invoicing-receivables.spec.md)
 - [ERP Inventory Spec](../specs/13-erp-inventory.spec.md)
+- [Current financial integrity implementation and verification](../financial-integrity.md)
+- [Approved ERP/Workspace evolution plan](../../../product/erp-workspace-evolution-plan.md)

@@ -27,7 +27,7 @@ services:
 
 
   scalyns_api_fsconstruction:
-    image: matheushygino/scalyns-api:v0.2.15
+      image: matheushygino/scalyns-api:v1.13.0-rc.2
     container_name: scalyns_api_fsconstruction
     restart: unless-stopped
 
@@ -46,6 +46,7 @@ services:
 
       CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required}
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?SECRETS_ENCRYPTION_KEY is required}
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
 
       TRUSTED_ORIGINS: https://crm.fsconstructionandremodeling.com
       PUBLIC_APP_URL: https://crm.fsconstructionandremodeling.com
@@ -59,6 +60,13 @@ services:
       PLATFORM_SMTP_SECURE: ${PLATFORM_SMTP_SECURE:-true}
       PLATFORM_SMTP_USERNAME: ${PLATFORM_SMTP_USERNAME:?PLATFORM_SMTP_USERNAME is required}
       PLATFORM_SMTP_PASSWORD: ${PLATFORM_SMTP_PASSWORD:?PLATFORM_SMTP_PASSWORD is required}
+      SCALYNS_POSTAL_DEFAULT_DOMAIN: ${SCALYNS_POSTAL_DEFAULT_DOMAIN:-mkt.scalyns.cloud}
+      SCALYNS_POSTAL_SMTP_HOST: ${SCALYNS_POSTAL_SMTP_HOST:-}
+      SCALYNS_POSTAL_SMTP_PORT: ${SCALYNS_POSTAL_SMTP_PORT:-587}
+      SCALYNS_POSTAL_SMTP_SECURE: ${SCALYNS_POSTAL_SMTP_SECURE:-false}
+      SCALYNS_POSTAL_SMTP_USERNAME: ${SCALYNS_POSTAL_SMTP_USERNAME:-x}
+      SCALYNS_POSTAL_SMTP_PASSWORD: ${SCALYNS_POSTAL_SMTP_PASSWORD:-}
+      POSTAL_WEBHOOK_TOKEN: ${POSTAL_WEBHOOK_TOKEN:-}
 
       MAX_JSON_BODY_BYTES: 1000000
 
@@ -73,6 +81,15 @@ services:
       META_APP_ID: ""
       META_APP_SECRET: ""
       META_REDIRECT_URI: ""
+      PRIVATE_FILE_DIR: /app/uploads/crm-private
+      GOOGLE_CALENDAR_CLIENT_ID: ${GOOGLE_CALENDAR_CLIENT_ID:-}
+      GOOGLE_CALENDAR_CLIENT_SECRET: ${GOOGLE_CALENDAR_CLIENT_SECRET:-}
+      GOOGLE_CALENDAR_REDIRECT_URI: ${GOOGLE_CALENDAR_REDIRECT_URI:-}
+      GOOGLE_CALENDAR_WEBHOOK_URL: ${GOOGLE_CALENDAR_WEBHOOK_URL:-}
+      CRM_PUBLIC_URL: ${CRM_PUBLIC_URL:-https://crm.fsconstructionandremodeling.com}
+
+    volumes:
+      - scalyns_crm_files_fsconstruction:/app/uploads/crm-private
 
     command: >
       sh -c "
@@ -102,8 +119,25 @@ services:
       - "traefik.http.services.scalyns-api-fsconstruction.loadbalancer.server.port=4000"
 
 
+  scalyns_worker:
+    image: matheushygino/scalyns-api:v1.13.0-rc.2
+    container_name: scalyns_worker_fsconstruction
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api_fsconstruction
+    environment:
+      NODE_ENV: production
+      WORKER_NAME: scalyns-worker-fsconstruction
+      INTERNAL_API_URL: http://scalyns_api_fsconstruction:4000
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-300000}
+      WORKER_REQUEST_TIMEOUT_MS: ${WORKER_REQUEST_TIMEOUT_MS:-600000}
+    command: pnpm --filter @scalyns/worker start
+    networks:
+      - scalyns_fsconstruction_internal
+
   scalyns_crm_web_fsconstruction:
-    image: matheushygino/scalyns-crm-web:v0.2.14
+    image: matheushygino/scalyns-crm-web:v1.13.0-rc.2
     container_name: scalyns_crm_web_fsconstruction
     restart: unless-stopped
 
@@ -129,6 +163,7 @@ services:
 
 volumes:
   scalyns_postgres_fsconstruction_data:
+  scalyns_crm_files_fsconstruction:
 
 
 networks:

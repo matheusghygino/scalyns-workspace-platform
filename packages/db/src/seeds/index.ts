@@ -4,12 +4,13 @@ import { seedAnalyticsCatalog } from "./analytics-catalog.js";
 import { seedCorePermissions } from "./core-permissions.js";
 import { seedCoreRoles } from "./core-roles.js";
 import { seedDefaultPipelines } from "./default-pipeline.js";
-import { seedRolePermissions } from "./role-permissions.js";
+import { seedRolePermissions, seedWorkspaceRolePermissions } from "./role-permissions.js";
 
 export async function seedCore(): Promise<void> {
   await seedCorePermissions(db);
   await seedCoreRoles(db);
   await seedRolePermissions(db);
+  await seedWorkspaceRolePermissions(db);
   await seedDefaultPipelines(db);
   await seedActivityTypes(db);
   await seedAnalyticsCatalog(db);

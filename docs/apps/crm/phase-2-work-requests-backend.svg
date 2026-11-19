@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" role="img" aria-labelledby="title desc">
+  <title id="title">CRM Phase 2 Work Requests Backend</title>
+  <desc id="desc">Database and API architecture created for Work Requests.</desc>
+  <rect width="1280" height="820" fill="#f8fafc"/>
+  <rect x="36" y="36" width="1208" height="748" rx="28" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="76" y="100" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="30" font-weight="750">Phase 2: Work Requests Backend</text>
+  <text x="76" y="132" fill="#64748b" font-family="Inter, Arial, sans-serif" font-size="15">Schemas, permissions and API routes are ready for the Operations Board UI.</text>
+
+  <rect x="76" y="184" width="320" height="500" rx="22" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="108" y="226" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="20" font-weight="700">Database</text>
+  <text x="108" y="264" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">work_requests</text>
+  <text x="108" y="294" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13">status, priority, owner, due date</text>
+  <text x="108" y="324" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13">contact, organization, future project ref</text>
+  <line x1="108" y1="350" x2="364" y2="350" stroke="#e2e8f0"/>
+  <text x="108" y="384" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">categories</text>
+  <text x="108" y="414" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">checklist items</text>
+  <text x="108" y="444" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">comments</text>
+  <text x="108" y="474" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">attachments metadata</text>
+  <text x="108" y="504" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">history</text>
+  <line x1="108" y1="532" x2="364" y2="532" stroke="#e2e8f0"/>
+  <text x="108" y="566" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13">Indexes: workspace, status, owner,</text>
+  <text x="108" y="590" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13">due date, priority, created date</text>
+
+  <rect x="480" y="184" width="320" height="500" rx="22" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="512" y="226" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="20" font-weight="700">API</text>
+  <text x="512" y="264" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">GET /work-requests</text>
+  <text x="512" y="294" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">POST /work-requests</text>
+  <text x="512" y="324" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">PATCH /work-requests/:id</text>
+  <text x="512" y="354" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">complete / reopen / archive</text>
+  <line x1="512" y1="384" x2="768" y2="384" stroke="#e2e8f0"/>
+  <text x="512" y="420" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13">Server-side filters and quick views</text>
+  <text x="512" y="450" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13">Categories, checklist and comments</text>
+  <text x="512" y="480" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13">Detail loads history on demand</text>
+
+  <rect x="884" y="184" width="320" height="500" rx="22" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="916" y="226" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="20" font-weight="700">Security</text>
+  <text x="916" y="264" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">Existing workspace isolation</text>
+  <text x="916" y="294" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13">x-workspace-id + session cookie</text>
+  <text x="916" y="334" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">Existing RBAC model</text>
+  <text x="916" y="364" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13">self, team and workspace scopes</text>
+  <text x="916" y="404" fill="#2563eb" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="700">Existing audit log</text>
+  <text x="916" y="434" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13">work_request.created / updated</text>
+  <text x="916" y="464" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13">status_changed / completed</text>
+  <line x1="916" y1="502" x2="1172" y2="502" stroke="#e2e8f0"/>
+  <text x="916" y="540" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="700">Next: Operations Board UI</text>
+  <text x="916" y="570" fill="#64748b" font-family="Inter, Arial, sans-serif" font-size="13">Kanban, list, filters and quick create</text>
+</svg>

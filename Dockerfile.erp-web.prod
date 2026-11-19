@@ -16,6 +16,9 @@ RUN pnpm --filter @scalyns/erp-web... build
 
 FROM nginx:1.27-alpine AS runtime
 
+RUN apk add --no-cache jq
+
+COPY --chmod=755 scripts/docker/40-scalyns-runtime-config.sh /docker-entrypoint.d/40-scalyns-runtime-config.sh
 COPY apps/erp-web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/apps/erp-web/dist /usr/share/nginx/html
 

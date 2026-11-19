@@ -1,4 +1,4 @@
-import { boolean, index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 import { workspaceMemberships } from "./workspace-memberships.js";
@@ -11,7 +11,10 @@ export const dashboards = pgTable(
     workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
     slug: text("slug").notNull(),
+    visibility: text("visibility").$type<"workspace" | "personal">().default("workspace").notNull(),
+    ownerMembershipId: uuid("owner_membership_id").references(() => workspaceMemberships.id, { onDelete: "cascade" }),
     isDefault: boolean("is_default").default(false).notNull(),
+    templateVersion: integer("template_version").default(0).notNull(),
     createdByMembershipId: uuid("created_by_membership_id").references(() => workspaceMemberships.id, { onDelete: "set null" }),
     updatedByMembershipId: uuid("updated_by_membership_id").references(() => workspaceMemberships.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -22,6 +25,7 @@ export const dashboards = pgTable(
     defaultUnique: uniqueIndex("dashboards_workspace_default_unique").on(table.workspaceId).where(sql`${table.isDefault} = true and ${table.archivedAt} is null`),
     workspaceArchivedIndex: index("dashboards_workspace_archived_index").on(table.workspaceId, table.archivedAt),
     workspaceSlugUnique: uniqueIndex("dashboards_workspace_slug_unique").on(table.workspaceId, table.slug),
+    ownerIndex: index("dashboards_workspace_owner_index").on(table.workspaceId, table.ownerMembershipId, table.archivedAt),
   }),
 );
 

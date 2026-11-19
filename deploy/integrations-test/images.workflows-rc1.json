@@ -1,0 +1,39 @@
+{
+  "created": "2026-10-29T12:21:24.501Z",
+  "platform": "linux/amd64",
+  "revision": "2889abddb0869815b5b2ea338e77772a01418f6e",
+  "sourceState": "working-tree",
+  "migration": "0048_automation_engine",
+  "scope": "Workflow engine B1.1 incl. webhook secret redaction; CRM and API changed. Workspace UI unchanged.",
+  "images": [
+    {
+      "app": "crm-web",
+      "tag": "matheushygino/scalyns-crm-web:v1.12.0-rc.1",
+      "id": "sha256:b7f718fac2db9a1d17e1788ccd74101f52dba9a90b79f3ea414213120f3fb5c7",
+      "registry": "docker.io",
+      "published": true,
+      "indexDigest": "sha256:b7f718fac2db9a1d17e1788ccd74101f52dba9a90b79f3ea414213120f3fb5c7",
+      "platformDigest": "sha256:68f25da4cd0868b8c9f88d17a24ae5212ff88c8f35edb37db858f6f3d6f8a94b"
+    },
+    {
+      "app": "api",
+      "tag": "matheushygino/scalyns-api:v1.12.0-rc.1",
+      "id": "sha256:32cd934fc9b0ca01a145f9f6378d0f9e38b83be54888923dd8b3d5909df8e332",
+      "registry": "docker.io",
+      "published": true,
+      "indexDigest": "sha256:32cd934fc9b0ca01a145f9f6378d0f9e38b83be54888923dd8b3d5909df8e332",
+      "platformDigest": "sha256:c5b2a7d8087cf9fb4216f4f6efda6bf6ffc0ed5e245751cb7c43a8d60f905664"
+    }
+  ],
+  "unchanged": [
+    {
+      "app": "platform-web",
+      "tag": "matheushygino/scalyns-platform-web:v1.9.0-rc.1",
+      "indexDigest": "sha256:d129c5750169630d1857859672e06a9dbb80ec6632b44d2611458d338e66b490"
+    }
+  ],
+  "archive": {
+    "path": "C:\\Users\\Matheus\\AppData\\Local\\Temp\\opencode\\scalyns-workflows-v1.12.0-rc.1-final.tar",
+    "sha256": "2ecd2d825b67394af067457e527d717cb85da3f880af159b5b8c3bda6052f58e"
+  }
+}

@@ -1,11 +1,12 @@
-import { requirePermission } from "../../shared/http/middleware.js";
+import { requirePermission, requireWorkspace } from "../../shared/http/middleware.js";
 import { readJson, type Router } from "../../shared/http/router.js";
 import { createField, deleteField, listFields, updateField } from "./fields.service.js";
 import { createFieldSchema, listFieldsQuerySchema, updateFieldSchema } from "./fields.validators.js";
 
 export function registerFieldRoutes(router: Router): void {
   router.add("GET", "/fields", async (context) => {
-    await requirePermission(context, "settings.manage_custom_fields.workspace");
+    // Operational forms need field definitions; changing them remains administrative.
+    await requireWorkspace(context);
     const query = listFieldsQuerySchema.parse(Object.fromEntries(context.url.searchParams));
     return { fields: await listFields(context.db, context.workspace!.id, query.entity) };
   });

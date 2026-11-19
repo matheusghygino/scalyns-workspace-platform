@@ -28,6 +28,7 @@ export interface SendEmailInput {
   cc?: EmailRecipient[];
   from: EmailRecipient;
   html?: string;
+  headers?: Record<string, string>;
   replyTo?: string;
   subject: string;
   text?: string;
@@ -58,6 +59,7 @@ export async function sendSmtpEmail(config: SmtpConfig, input: SendEmailInput) {
     cc: formatRecipients(input.cc),
     from: formatRecipient(input.from),
     html: input.html,
+    headers: input.headers,
     replyTo: input.replyTo,
     subject: input.subject,
     text: input.text,

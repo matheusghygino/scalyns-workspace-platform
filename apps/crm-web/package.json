@@ -1,6 +1,6 @@
 {
   "name": "@scalyns/crm-web",
-  "version": "0.0.0",
+  "version": "1.16.0-rc.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,9 +11,11 @@
     "clean": "rimraf dist .turbo"
   },
   "dependencies": {
+    "@dnd-kit/core": "^6.3.1",
     "@scalyns/design-tokens": "workspace:*",
     "@scalyns/sdk": "workspace:*",
     "@scalyns/ui": "workspace:*",
+    "@tanstack/react-virtual": "^3.14.20",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "recharts": "^3.8.1"

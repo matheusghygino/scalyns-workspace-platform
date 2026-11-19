@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" role="img" aria-labelledby="title desc">
+  <title id="title">CRM Phase 5 Work Request Editable Drawer</title>
+  <desc id="desc">Work Request detail drawer with editable title, status, priority, owner, due date, related records and description.</desc>
+  <rect width="1280" height="820" fill="#f8fafc"/>
+  <rect x="32" y="32" width="1216" height="756" rx="28" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="68" y="84" width="520" height="56" rx="18" fill="#f1f5f9"/>
+  <text x="96" y="119" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="23" font-weight="750">Work Requests</text>
+  <rect x="68" y="186" width="170" height="420" rx="18" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="86" y="224" width="134" height="104" rx="16" fill="#ffffff" stroke="#93c5fd"/>
+  <text x="102" y="252" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700">Schedule electrician</text>
+  <text x="102" y="294" fill="#64748b" font-family="Inter, Arial, sans-serif" font-size="11">Mike · Today</text>
+  <rect x="258" y="186" width="170" height="420" rx="18" fill="#fffbeb" stroke="#fde68a"/>
+  <rect x="276" y="224" width="134" height="104" rx="16" fill="#ffffff" stroke="#fde68a"/>
+  <text x="292" y="252" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700">Confirm tile color</text>
+  <text x="292" y="294" fill="#64748b" font-family="Inter, Arial, sans-serif" font-size="11">Supplier delivery</text>
+  <rect x="448" y="186" width="170" height="420" rx="18" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <rect x="466" y="224" width="134" height="104" rx="16" fill="#ffffff" stroke="#bbf7d0"/>
+  <text x="482" y="252" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700">Pick up materials</text>
+  <text x="482" y="294" fill="#64748b" font-family="Inter, Arial, sans-serif" font-size="11">John · Done</text>
+
+  <rect x="640" y="32" width="608" height="756" rx="28" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="686" y="84" fill="#94a3b8" font-family="Inter, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="3">WORK REQUEST</text>
+  <text x="686" y="122" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="27" font-weight="750">Schedule electrician</text>
+  <rect x="1128" y="70" width="74" height="34" rx="10" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="1148" y="92" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700">Close</text>
+
+  <rect x="686" y="166" width="474" height="424" rx="20" fill="#ffffff" stroke="#e2e8f0"/>
+  <g font-family="Inter, Arial, sans-serif">
+    <text x="714" y="207" fill="#334155" font-size="13" font-weight="700">Title</text>
+    <rect x="714" y="220" width="408" height="42" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+    <text x="732" y="247" fill="#0f172a" font-size="14">Schedule electrician</text>
+    <text x="714" y="294" fill="#334155" font-size="13" font-weight="700">Status</text>
+    <rect x="714" y="306" width="190" height="42" rx="10" fill="#eff6ff" stroke="#bfdbfe"/>
+    <text x="732" y="333" fill="#1d4ed8" font-size="14" font-weight="700">In progress</text>
+    <text x="932" y="294" fill="#334155" font-size="13" font-weight="700">Priority</text>
+    <rect x="932" y="306" width="190" height="42" rx="10" fill="#fee2e2" stroke="#fecaca"/>
+    <text x="950" y="333" fill="#b91c1c" font-size="14" font-weight="700">Urgent</text>
+    <text x="714" y="380" fill="#334155" font-size="13" font-weight="700">Owner</text>
+    <rect x="714" y="392" width="190" height="42" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+    <text x="732" y="419" fill="#0f172a" font-size="14">Mike</text>
+    <text x="932" y="380" fill="#334155" font-size="13" font-weight="700">Due date</text>
+    <rect x="932" y="392" width="190" height="42" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+    <text x="950" y="419" fill="#0f172a" font-size="14">2026-09-03</text>
+    <text x="714" y="466" fill="#334155" font-size="13" font-weight="700">Related records</text>
+    <rect x="714" y="478" width="408" height="42" rx="10" fill="#f8fafc" stroke="#e2e8f0"/>
+    <text x="732" y="505" fill="#0f172a" font-size="14">Contact, organization, project reference</text>
+    <text x="714" y="552" fill="#334155" font-size="13" font-weight="700">Description and waiting reason</text>
+  </g>
+  <rect x="686" y="616" width="150" height="42" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="718" y="642" fill="#475569" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700">Mark done</text>
+  <rect x="1000" y="616" width="160" height="42" rx="12" fill="#0f172a"/>
+  <text x="1035" y="642" fill="#ffffff" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700">Save changes</text>
+</svg>

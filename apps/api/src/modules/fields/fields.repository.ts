@@ -1,7 +1,8 @@
 import { and, eq, isNull, or } from "drizzle-orm";
 import { fieldDefinitions, type db } from "@scalyns/db";
+import type { FieldEntityType } from "./fields.validators.js";
 
-export async function findFields(database: typeof db, workspaceId: string, entityType: "contact" | "organization" | "lead") {
+export async function findFields(database: typeof db, workspaceId: string, entityType: FieldEntityType) {
   return database
     .select()
     .from(fieldDefinitions)

@@ -1,8 +1,10 @@
 import { z } from "zod";
 
-export const contactEmailSchema = z.object({ email: z.string().email().transform((value) => value.toLowerCase()), label: z.string().optional(), isPrimary: z.boolean().default(false) });
-export const contactPhoneSchema = z.object({ phone: z.string().min(1), label: z.string().optional(), isPrimary: z.boolean().default(false) });
-export const contactAddressSchema = z.object({ label: z.string().optional(), street: z.string().optional(), city: z.string().optional(), state: z.string().optional(), country: z.string().optional(), postalCode: z.string().optional(), isPrimary: z.boolean().default(false) });
+const optionalString = z.preprocess((value) => value === null ? undefined : value, z.string().optional());
+
+export const contactEmailSchema = z.object({ email: z.string().email().transform((value) => value.toLowerCase()), label: optionalString, isPrimary: z.boolean().default(false) });
+export const contactPhoneSchema = z.object({ phone: z.string().min(1), label: optionalString, isPrimary: z.boolean().default(false) });
+export const contactAddressSchema = z.object({ label: optionalString, street: optionalString, city: optionalString, state: optionalString, country: optionalString, postalCode: optionalString, isPrimary: z.boolean().default(false) });
 
 function hasLocation(value: { addresses?: Array<{ city?: string; street?: string }> }) {
   return value.addresses?.some((address) => Boolean(address.street || address.city)) ?? false;

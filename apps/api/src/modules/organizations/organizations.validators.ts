@@ -11,6 +11,7 @@ function hasLocation(value: { customFields?: Record<string, unknown> }) {
 
 const organizationBaseSchema = z.object({
   name: z.string().min(1),
+  sector: z.string().trim().min(1).optional().or(z.literal("")),
   domain: domainSchema.optional(),
   emails: z.array(organizationEmailSchema).default([]),
   phones: z.array(organizationPhoneSchema).default([]),

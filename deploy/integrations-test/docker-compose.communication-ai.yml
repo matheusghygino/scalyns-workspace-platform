@@ -1,0 +1,11 @@
+name: scalyns-communication-ai-test
+services:
+  api:
+    image: matheushygino/scalyns-api:v1.13.0-rc.1
+  worker:
+    image: matheushygino/scalyns-api:v1.13.0-rc.1
+  crm:
+    image: matheushygino/scalyns-crm-web:v1.13.0-rc.1
+  workspace:
+    image: matheushygino/scalyns-platform-web:v1.9.0-rc.1
+

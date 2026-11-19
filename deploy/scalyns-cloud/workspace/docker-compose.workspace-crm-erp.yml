@@ -1,0 +1,188 @@
+services:
+  scalyns_postgres:
+    image: postgres:16-alpine
+    container_name: scalyns_postgres_cloud
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: scalyns
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: scalyns_workspace_platform
+    volumes:
+      - scalyns_postgres_cloud_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scalyns -d scalyns_workspace_platform"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - scalyns_internal
+
+  scalyns_api:
+    image: matheushygino/scalyns-api:v1.6.1
+    container_name: scalyns_api_cloud
+    restart: unless-stopped
+    depends_on:
+      scalyns_postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgresql://scalyns:${POSTGRES_PASSWORD}@scalyns_postgres:5432/scalyns_workspace_platform
+      SESSION_TTL_DAYS: 7
+      COOKIE_SECURE: "true"
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-.scalyns.cloud}
+      CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required}
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?SECRETS_ENCRYPTION_KEY is required}
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      TRUSTED_ORIGINS: https://workspace.scalyns.cloud,https://crm.scalyns.cloud,https://erp.scalyns.cloud
+      PUBLIC_APP_URL: https://workspace.scalyns.cloud
+      PLATFORM_EMAIL_FROM: support@scalyns.cloud
+      PLATFORM_EMAIL_FROM_NAME: Scalyns Support
+      PLATFORM_EMAIL_REPLY_TO: support@scalyns.cloud
+      PLATFORM_SMTP_HOST: ${PLATFORM_SMTP_HOST:?PLATFORM_SMTP_HOST is required}
+      PLATFORM_SMTP_PORT: ${PLATFORM_SMTP_PORT:-587}
+      PLATFORM_SMTP_SECURE: ${PLATFORM_SMTP_SECURE:-false}
+      PLATFORM_SMTP_USERNAME: ${PLATFORM_SMTP_USERNAME:?PLATFORM_SMTP_USERNAME is required}
+      PLATFORM_SMTP_PASSWORD: ${PLATFORM_SMTP_PASSWORD:?PLATFORM_SMTP_PASSWORD is required}
+      SCALYNS_POSTAL_DEFAULT_DOMAIN: ${SCALYNS_POSTAL_DEFAULT_DOMAIN:-mkt.scalyns.cloud}
+      SCALYNS_POSTAL_SMTP_HOST: ${SCALYNS_POSTAL_SMTP_HOST:-}
+      SCALYNS_POSTAL_SMTP_PORT: ${SCALYNS_POSTAL_SMTP_PORT:-587}
+      SCALYNS_POSTAL_SMTP_SECURE: ${SCALYNS_POSTAL_SMTP_SECURE:-false}
+      SCALYNS_POSTAL_SMTP_USERNAME: ${SCALYNS_POSTAL_SMTP_USERNAME:-x}
+      SCALYNS_POSTAL_SMTP_PASSWORD: ${SCALYNS_POSTAL_SMTP_PASSWORD:-}
+      POSTAL_WEBHOOK_TOKEN: ${POSTAL_WEBHOOK_TOKEN:-}
+      MAX_JSON_BODY_BYTES: 1000000
+      AUTH_RATE_LIMIT_MAX: 20
+      AUTH_RATE_LIMIT_WINDOW_MS: 900000
+      GOOGLE_CLIENT_ID: ""
+      GOOGLE_CLIENT_SECRET: ""
+      GOOGLE_REDIRECT_URI: ""
+      GOOGLE_ADS_DEVELOPER_TOKEN: ""
+      META_APP_ID: ""
+      META_APP_SECRET: ""
+      META_REDIRECT_URI: ""
+      PRIVATE_FILE_DIR: /app/uploads/crm-private
+      GOOGLE_CALENDAR_CLIENT_ID: ${GOOGLE_CALENDAR_CLIENT_ID:-}
+      GOOGLE_CALENDAR_CLIENT_SECRET: ${GOOGLE_CALENDAR_CLIENT_SECRET:-}
+      GOOGLE_CALENDAR_REDIRECT_URI: ${GOOGLE_CALENDAR_REDIRECT_URI:-}
+      GOOGLE_CALENDAR_WEBHOOK_URL: ${GOOGLE_CALENDAR_WEBHOOK_URL:-}
+      CRM_PUBLIC_URL: ${CRM_PUBLIC_URL:-https://crm.scalyns.cloud}
+      ERP_PUBLIC_URL: ${ERP_PUBLIC_URL:-https://erp.scalyns.cloud}
+      SLACK_CLIENT_ID: ""
+      SLACK_CLIENT_SECRET: ""
+      SLACK_REDIRECT_URI: ""
+      SLACK_SIGNING_SECRET: ""
+      JOBBER_CLIENT_ID: ""
+      JOBBER_CLIENT_SECRET: ""
+      JOBBER_REDIRECT_URI: ""
+    volumes:
+      - scalyns_crm_files_cloud:/app/uploads/crm-private
+
+    command: sh -c "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"
+    networks:
+      - edge
+      - scalyns_internal
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-api-workspace.rule=Host(`workspace.scalyns.cloud`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.scalyns-api-workspace.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-api-workspace.tls=true"
+      - "traefik.http.routers.scalyns-api-workspace.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-api-workspace.priority=100"
+      - "traefik.http.routers.scalyns-api-workspace.middlewares=scalyns-api-strip-cloud"
+      - "traefik.http.routers.scalyns-api-crm.rule=Host(`crm.scalyns.cloud`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.scalyns-api-crm.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-api-crm.tls=true"
+      - "traefik.http.routers.scalyns-api-crm.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-api-crm.priority=100"
+      - "traefik.http.routers.scalyns-api-crm.middlewares=scalyns-api-strip-cloud"
+      - "traefik.http.routers.scalyns-api-erp.rule=Host(`erp.scalyns.cloud`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.scalyns-api-erp.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-api-erp.tls=true"
+      - "traefik.http.routers.scalyns-api-erp.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-api-erp.priority=100"
+      - "traefik.http.routers.scalyns-api-erp.middlewares=scalyns-api-strip-cloud"
+      - "traefik.http.middlewares.scalyns-api-strip-cloud.stripprefix.prefixes=/api"
+      - "traefik.http.services.scalyns-api-cloud.loadbalancer.server.port=4000"
+
+  scalyns_worker:
+    image: matheushygino/scalyns-api:v1.6.1
+    container_name: scalyns_worker_cloud
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api
+    environment:
+      NODE_ENV: production
+      WORKER_NAME: scalyns-worker-cloud
+      INTERNAL_API_URL: http://scalyns_api:4000
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-300000}
+      WORKER_REQUEST_TIMEOUT_MS: ${WORKER_REQUEST_TIMEOUT_MS:-600000}
+    command: pnpm --filter @scalyns/worker start
+    networks:
+      - scalyns_internal
+
+  scalyns_platform_web:
+    image: matheushygino/scalyns-platform-web:v0.3.0
+    container_name: scalyns_platform_web_cloud
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api
+    networks:
+      - edge
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-workspace.rule=Host(`workspace.scalyns.cloud`)"
+      - "traefik.http.routers.scalyns-workspace.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-workspace.tls=true"
+      - "traefik.http.routers.scalyns-workspace.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-workspace.priority=10"
+      - "traefik.http.services.scalyns-workspace.loadbalancer.server.port=80"
+
+  scalyns_crm_web:
+    image: matheushygino/scalyns-crm-web:v1.6.1
+    container_name: scalyns_crm_web_cloud
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api
+    networks:
+      - edge
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-crm.rule=Host(`crm.scalyns.cloud`)"
+      - "traefik.http.routers.scalyns-crm.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-crm.tls=true"
+      - "traefik.http.routers.scalyns-crm.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-crm.priority=10"
+      - "traefik.http.services.scalyns-crm.loadbalancer.server.port=80"
+
+  scalyns_erp_web:
+    image: matheushygino/scalyns-erp-web:v0.3.0
+    container_name: scalyns_erp_web_cloud
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api
+    networks:
+      - edge
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-erp.rule=Host(`erp.scalyns.cloud`)"
+      - "traefik.http.routers.scalyns-erp.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-erp.tls=true"
+      - "traefik.http.routers.scalyns-erp.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-erp.priority=10"
+      - "traefik.http.services.scalyns-erp.loadbalancer.server.port=80"
+
+volumes:
+  scalyns_postgres_cloud_data:
+  scalyns_crm_files_cloud:
+
+networks:
+  edge:
+    external: true
+  scalyns_internal:
+    internal: true

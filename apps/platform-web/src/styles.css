@@ -5,4 +5,10 @@
 body {
   margin: 0;
   min-width: 320px;
+  background: var(--scalyns-surface-canvas);
+  color: var(--scalyns-text-primary);
+}
+
+button, a, input, select {
+  -webkit-tap-highlight-color: transparent;
 }

@@ -1,0 +1,38 @@
+name: scalyns-integration-test
+services:
+  api:
+    environment:
+      MCP_ENABLED: "true"
+      MCP_AUTH_ISSUER: ${MCP_AUTH_ISSUER:?Configure .env.mcp}
+      MCP_RESOURCE_URL: ${MCP_RESOURCE_URL:?Configure .env.mcp}
+      MCP_CONSENT_URL: ${MCP_CONSENT_URL:?Configure .env.mcp}
+      MCP_API_RESOURCE_URL: ${MCP_API_RESOURCE_URL:?Configure .env.mcp}
+      MCP_OAUTH_STORAGE_KEY: ${MCP_OAUTH_STORAGE_KEY:?Configure .env.mcp}
+      MCP_OAUTH_SIGNING_JWKS: ${MCP_OAUTH_SIGNING_JWKS:?Configure .env.mcp}
+      MCP_OAUTH_CLIENTS_JSON: ${MCP_OAUTH_CLIENTS_JSON:?Configure .env.mcp}
+      MCP_API_CLIENT_ID: ${MCP_API_CLIENT_ID:?Configure .env.mcp}
+      MCP_API_CLIENT_SECRET: ${MCP_API_CLIENT_SECRET:?Configure .env.mcp}
+      MCP_ACCESS_TOKEN_TTL_SECONDS: ${MCP_ACCESS_TOKEN_TTL_SECONDS:-600}
+      MCP_REFRESH_TOKEN_TTL_SECONDS: ${MCP_REFRESH_TOKEN_TTL_SECONDS:-2592000}
+      MCP_INTROSPECTION_RATE_LIMIT_MAX: ${MCP_INTROSPECTION_RATE_LIMIT_MAX:-600}
+      MCP_INTROSPECTION_RATE_LIMIT_WINDOW_MS: ${MCP_INTROSPECTION_RATE_LIMIT_WINDOW_MS:-60000}
+  mcp:
+    image: ${SCALYNS_MCP_TEST_IMAGE:-matheushygino/scalyns-mcp-server:v0.3.1}
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${TEST_MCP_PORT:-4310}:4010"
+    environment:
+      NODE_ENV: production
+      MCP_PORT: 4010
+      MCP_BIND_HOST: 0.0.0.0
+      MCP_RESOURCE_URL: ${MCP_RESOURCE_URL:?Configure .env.mcp}
+      MCP_AUTH_ISSUER: ${MCP_AUTH_ISSUER:?Configure .env.mcp}
+      MCP_API_RESOURCE_URL: ${MCP_API_RESOURCE_URL:?Configure .env.mcp}
+      MCP_API_BASE_URL: ${MCP_API_BASE_URL:?Configure .env.mcp}
+      MCP_API_CLIENT_ID: ${MCP_API_CLIENT_ID:?Configure .env.mcp}
+      MCP_API_CLIENT_SECRET: ${MCP_API_CLIENT_SECRET:?Configure .env.mcp}
+      MCP_REQUEST_TIMEOUT_MS: ${MCP_REQUEST_TIMEOUT_MS:-10000}
+      MCP_ALLOWED_SCOPES: ${MCP_ALLOWED_SCOPES:-}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-https://chatgpt.com}
+    restart: unless-stopped

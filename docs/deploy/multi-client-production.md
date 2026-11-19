@@ -51,20 +51,41 @@ services:
 ## Current Images
 
 ```text
-matheushygino/scalyns-api:v0.2.6
-matheushygino/scalyns-crm-web:v0.2.6
-matheushygino/scalyns-erp-web: (upcoming)
+matheushygino/scalyns-api:v1.6.1
+matheushygino/scalyns-crm-web:v1.6.1
+matheushygino/scalyns-erp-web:v1.8.0
 ```
 
-Published manifests:
+For the internal Workspace + CRM + ERP and dedicated ERP deployments, use the
+[v1.8.0 deployment guide](../../deploy/scalyns-cloud/README.md): API/worker and ERP **`v1.8.0`**,
+Workspace `v1.7.0`, with the existing CRM `v1.6.1`. The ERP analytical dashboard requires API
+`v1.8.0` as well as the new web image. The dedicated client CRM releases above remain on their own manifests.
 
-```text
-matheushygino/scalyns-api:v0.2.6
-sha256:e7525814f28202e5581ef325444e05a711be8fb850476214ed261d828cdaec1e
+Release notes:
 
-matheushygino/scalyns-crm-web:v0.2.6
-sha256:6ae15613813433cd2e5598718abea34fae200867cb5e70e4dd88943cb3a063eb
-```
+- CRM `v1.0.0` (visibility model, private attachments, Google Calendar sync, kanban performance,
+  administration): [`docs/releases/v1.0.0.md`](../releases/v1.0.0.md)
+- CRM `v1.0.1` (Google Calendar configurable from the Integrations UI):
+  [`docs/releases/v1.0.1.md`](../releases/v1.0.1.md)
+- CRM `v1.0.2` (dark mode for the CRM): [`docs/releases/v1.0.2.md`](../releases/v1.0.2.md)
+- CRM `v1.0.3` (pipeline redesign, KPI header, classification fix):
+  [`docs/releases/v1.0.3.md`](../releases/v1.0.3.md)
+- CRM `v1.0.4` (visible tags, styled won confirmation, Work Requests polish):
+  [`docs/releases/v1.0.4.md`](../releases/v1.0.4.md)
+- CRM `v1.0.5` (self-service demo: sandbox provisioning, demo banner/expiry screen, cleanup worker;
+  API `v1.0.3`): [`docs/releases/v1.0.5.md`](../releases/v1.0.5.md)
+- CRM `v1.1.0` (App Marketplace: catalog, detail pages, tutorials and connection management):
+  [`docs/releases/v1.1.0.md`](../releases/v1.1.0.md)
+- CRM `v1.1.1` (hotfix: v1.1.0 image shipped with a local API base URL — use v1.1.1):
+  [`docs/releases/v1.1.1.md`](../releases/v1.1.1.md)
+- CRM `v1.2.0` (Email Marketing redesign: dashboard, wizard, visual builder, reports and real scheduling;
+  API `v1.1.0`): [`docs/releases/v1.2.0.md`](../releases/v1.2.0.md)
+- CRM `v1.3.0` (SMS Marketing redesign, worker SMS queue, version alignment API + CRM):
+  [`docs/releases/v1.3.0.md`](../releases/v1.3.0.md)
+- CRM `v1.4.0` (contact/lead pickers in Email and SMS campaigns):
+  [`docs/releases/v1.4.0.md`](../releases/v1.4.0.md)
+- CRM `v1.5.0` (automations redesign, run history and in-app guides):
+  [`docs/releases/v1.5.0.md`](../releases/v1.5.0.md)
 
 Pull and deploy:
 
@@ -84,9 +105,9 @@ deploy/clients/eb-servicos/docker-compose.yml
 deploy/clients/eb-servicos/.env.example
 deploy/clients/eb-servicos/create-owner-curl.txt
 
-deploy/clients/demo/docker-compose.yml
-deploy/clients/demo/.env.example
-deploy/clients/demo/create-owner-curl.txt
+deploy/demo-crm/docker-compose.yml
+deploy/demo-crm/.env.example
+deploy/demo-crm/README.md          # self-service demo stack for demo.scalyns.cloud
 ```
 
 ## DNS
@@ -132,6 +153,7 @@ Required `.env` keys:
 POSTGRES_PASSWORD=<generated>
 CSRF_SECRET=<generated>
 SECRETS_ENCRYPTION_KEY=<generated>
+INTERNAL_JOB_TOKEN=<generated>
 PLATFORM_SMTP_HOST=email.contrap.org
 PLATFORM_SMTP_PORT=587
 PLATFORM_SMTP_SECURE=false
@@ -140,6 +162,23 @@ PLATFORM_SMTP_PASSWORD=<mailbox-password>
 ```
 
 Important: never change `SECRETS_ENCRYPTION_KEY` after users connect email accounts. It encrypts stored SMTP/IMAP passwords.
+
+## Background worker (required for automation)
+
+Every stack must run the `scalyns_worker` service (same `scalyns-api` image, command
+`pnpm --filter @scalyns/worker start`, internal network only). It calls the authenticated internal jobs on
+every poll (`WORKER_POLL_INTERVAL_MS`, default 5 minutes):
+
+```text
+/internal/jobs/jobber-sync    periodic Jobber sync
+/internal/jobs/calendar-sync Google Calendar sync and push watches
+/internal/jobs/email-queue    scheduled email campaigns + delivery queue (v1.2.0+)
+/internal/jobs/demo-cleanup   demo workspace cleanup (no-op outside DEMO_MODE)
+```
+
+Without the worker, scheduled email campaigns never dispatch (only the first 25 recipients of an immediate
+send are processed inline), Google Calendar sync never runs, and Jobber only syncs through the manual button.
+The API and the worker must share the same `INTERNAL_JOB_TOKEN`.
 
 ## Deploy Commands
 
@@ -167,6 +206,31 @@ curl https://crm.fsconstructionandremodeling.com/api/health
 curl https://crm.eb-servicos.com/api/health
 curl https://demo.scalyns.cloud/api/health
 ```
+
+## Upgrading all environments (demo mirrors production)
+
+The demo stack uses the **exact same published images** as the client stacks. When a release is
+published, upgrade every stack in the same pass so the demo never drifts from production:
+
+```bash
+sh deploy/upgrade-crm-web.sh v1.1.1
+```
+
+The script rewrites the pinned `scalyns-crm-web` tag in every stack, updates
+`SCALYNS_CRM_WEB_IMAGE` when the internal stack overrides it via `.env`, pulls the image and recreates
+the containers. Verify each domain after (the served hash must match the release):
+
+```bash
+curl -s https://demo.scalyns.cloud/ | grep -o 'assets/index-[^"]*'
+curl -s https://crm.scalyns.cloud/ | grep -o 'assets/index-[^"]*'
+curl -s https://crm.jsmcleaningsolutions.com/ | grep -o 'assets/index-[^"]*'
+curl -s https://crm.fsconstructionandremodeling.com/ | grep -o 'assets/index-[^"]*'
+curl -s https://crm.eb-servicos.com/ | grep -o 'assets/index-[^"]*'
+```
+
+Expected for `v1.1.1`: `assets/index-4BGHg2bU.js`. If a domain still serves an old bundle after the
+upgrade, hard refresh the browser, then check `docker compose ps` and
+`docker inspect <container> --format '{{.Config.Image}}'` in that stack.
 
 If DNS is not propagated, force the VPS IP:
 
@@ -212,14 +276,17 @@ After the first owner logs in for FS and EB, invite `matheus.hygino@scalyns.com`
 
 ## Demo Operating Model
 
-Use `demo.scalyns.cloud` as assisted demo/trial only.
+`demo.scalyns.cloud` runs the self-service demo stack (`deploy/demo-crm`, `DEMO_MODE=true`).
 
-Recommended for now:
-
-- Do not publish a permanent public demo password.
-- Add a site CTA: `Request demo access`.
-- Create/invite each lead manually.
-- Reset demo data periodically or keep it as a curated demo workspace.
+- The demo uses the same published images as production. Always upgrade demo and client stacks
+  together with the script above so the demo remains a mirror of the real CRM.
+- Each visitor gets an isolated workspace seeded with mock data (USD, two pipelines) for 1 hour;
+  expired workspaces and their files are deleted by the worker (`demo-cleanup`).
+- The site form captures the lead through the n8n Worker before redirecting to the demo; when the demo
+  is unavailable, the visitor goes to `/thanks`.
+- Concurrency is capped by `DEMO_MAX_ACTIVE` (default 20); `DEMO_SESSION_MINUTES=60`.
+- Required demo env: `TURNSTILE_SECRET`, `INTERNAL_JOB_TOKEN`, `POSTGRES_PASSWORD`, `CSRF_SECRET`,
+  `SECRETS_ENCRYPTION_KEY` (see `deploy/demo-crm/README.md`).
 
 ## Backups
 

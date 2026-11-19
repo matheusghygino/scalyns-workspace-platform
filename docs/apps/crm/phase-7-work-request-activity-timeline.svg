@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" role="img" aria-labelledby="title desc">
+  <title id="title">CRM Phase 7 Work Request Activity Timeline</title>
+  <desc id="desc">Work Request drawer with comments and history timeline.</desc>
+  <rect width="1280" height="820" fill="#f8fafc"/>
+  <rect x="64" y="64" width="1152" height="692" rx="32" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="112" y="126" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="30" font-weight="750">Work Request Activity</text>
+  <text x="112" y="158" fill="#64748b" font-family="Inter, Arial, sans-serif" font-size="15">Phase 7 adds comments and an audit-style history stream to the detail drawer.</text>
+  <rect x="112" y="220" width="430" height="414" rx="24" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="148" y="270" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="750">Comments</text>
+  <rect x="148" y="300" width="356" height="92" rx="16" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="170" y="334" fill="#94a3b8" font-family="Inter, Arial, sans-serif" font-size="14">Add an internal comment</text>
+  <rect x="364" y="414" width="140" height="42" rx="13" fill="#0f172a"/>
+  <text x="389" y="440" fill="#ffffff" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="700">Add comment</text>
+  <rect x="148" y="492" width="356" height="72" rx="16" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="170" y="522" fill="#334155" font-family="Inter, Arial, sans-serif" font-size="14">Client confirmed 10am arrival window.</text>
+  <text x="170" y="546" fill="#94a3b8" font-family="Inter, Arial, sans-serif" font-size="12">Sep 3, 2026, 9:42 AM</text>
+  <rect x="610" y="220" width="492" height="414" rx="24" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="646" y="270" fill="#0f172a" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="750">History</text>
+  <g font-family="Inter, Arial, sans-serif">
+    <line x1="664" y1="310" x2="664" y2="568" stroke="#cbd5e1" stroke-width="2"/>
+    <circle cx="664" cy="322" r="8" fill="#2563eb"/>
+    <text x="690" y="326" fill="#334155" font-size="14" font-weight="700">work_request.status_changed: status</text>
+    <text x="690" y="350" fill="#94a3b8" font-size="12">Sep 3, 2026, 9:40 AM</text>
+    <circle cx="664" cy="400" r="8" fill="#16a34a"/>
+    <text x="690" y="404" fill="#334155" font-size="14" font-weight="700">work_request.checklist_updated: checklist</text>
+    <text x="690" y="428" fill="#94a3b8" font-size="12">Sep 3, 2026, 9:31 AM</text>
+    <circle cx="664" cy="478" r="8" fill="#f59e0b"/>
+    <text x="690" y="482" fill="#334155" font-size="14" font-weight="700">work_request.assigned: ownerMembershipId</text>
+    <text x="690" y="506" fill="#94a3b8" font-size="12">Sep 2, 2026, 5:16 PM</text>
+    <circle cx="664" cy="556" r="8" fill="#64748b"/>
+    <text x="690" y="560" fill="#334155" font-size="14" font-weight="700">work_request.created</text>
+    <text x="690" y="584" fill="#94a3b8" font-size="12">Sep 2, 2026, 4:57 PM</text>
+  </g>
+</svg>

@@ -7,15 +7,17 @@ ARG VITE_PLATFORM_URL=
 ENV VITE_API_URL=${VITE_API_URL}
 ENV VITE_PLATFORM_URL=${VITE_PLATFORM_URL}
 
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
 
 COPY . .
 
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=scalyns-pnpm-linux,target=/pnpm/store,sharing=locked pnpm install --frozen-lockfile --store-dir /pnpm/store
 RUN pnpm --filter @scalyns/crm-web... build
 
 FROM nginx:1.27-alpine AS runtime
 
+RUN apk add --no-cache jq
+COPY --chmod=755 scripts/docker/40-scalyns-runtime-config.sh /docker-entrypoint.d/40-scalyns-runtime-config.sh
 COPY apps/crm-web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/apps/crm-web/dist /usr/share/nginx/html
 

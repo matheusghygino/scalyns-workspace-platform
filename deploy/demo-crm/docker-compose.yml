@@ -1,0 +1,131 @@
+services:
+  scalyns_postgres:
+    image: postgres:16-alpine
+    container_name: scalyns_postgres_demo
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: scalyns
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: scalyns_workspace_platform
+    volumes:
+      - scalyns_postgres_demo_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scalyns -d scalyns_workspace_platform"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - scalyns_internal
+
+  scalyns_api:
+    image: matheushygino/scalyns-api:v1.9.0
+    container_name: scalyns_api_demo
+    restart: unless-stopped
+    depends_on:
+      scalyns_postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgresql://scalyns:${POSTGRES_PASSWORD}@scalyns_postgres:5432/scalyns_workspace_platform
+      SESSION_TTL_DAYS: 1
+      SESSION_COOKIE_NAME: scalyns.crm-demo.sid
+      COOKIE_DOMAIN: ""
+      COOKIE_SECURE: "true"
+      CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required}
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?SECRETS_ENCRYPTION_KEY is required}
+      TRUSTED_ORIGINS: https://demo.scalyns.cloud,https://scalyns.com,https://www.scalyns.com
+      PUBLIC_APP_URL: https://demo.scalyns.cloud
+      CRM_PUBLIC_URL: https://demo.scalyns.cloud
+      MAX_JSON_BODY_BYTES: 1000000
+      AUTH_RATE_LIMIT_MAX: 20
+      AUTH_RATE_LIMIT_WINDOW_MS: 900000
+      PRIVATE_FILE_DIR: /app/uploads/crm-private
+      PRIVATE_FILE_MAX_BYTES: 5242880
+      PRIVATE_FILE_WORKSPACE_QUOTA_BYTES: 52428800
+      GOOGLE_CLIENT_ID: ""
+      GOOGLE_CLIENT_SECRET: ""
+      GOOGLE_REDIRECT_URI: ""
+      GOOGLE_ADS_DEVELOPER_TOKEN: ""
+      META_APP_ID: ""
+      META_APP_SECRET: ""
+      META_REDIRECT_URI: ""
+      GOOGLE_CALENDAR_CLIENT_ID: ""
+      GOOGLE_CALENDAR_CLIENT_SECRET: ""
+      GOOGLE_CALENDAR_REDIRECT_URI: ""
+      GOOGLE_CALENDAR_WEBHOOK_URL: ""
+      JOBBER_CLIENT_ID: ""
+      JOBBER_CLIENT_SECRET: ""
+      JOBBER_REDIRECT_URI: ""
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      DEMO_MODE: "true"
+      DEMO_APP: crm
+      DEMO_SESSION_MINUTES: ${DEMO_SESSION_MINUTES:-60}
+      DEMO_TOKEN_MINUTES: ${DEMO_TOKEN_MINUTES:-15}
+      DEMO_MAX_ACTIVE: ${DEMO_MAX_ACTIVE:-20}
+      DEMO_FALLBACK_URL: ${DEMO_FALLBACK_URL:-https://scalyns.com/}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET:?TURNSTILE_SECRET is required}
+    volumes:
+      - scalyns_crm_files_demo:/app/uploads/crm-private
+    command: sh -c "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"
+    networks:
+      - edge
+      - scalyns_internal
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-api-demo.rule=Host(`demo.scalyns.cloud`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.scalyns-api-demo.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-api-demo.tls=true"
+      - "traefik.http.routers.scalyns-api-demo.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-api-demo.priority=100"
+      - "traefik.http.routers.scalyns-api-demo.middlewares=scalyns-api-strip-demo"
+      - "traefik.http.middlewares.scalyns-api-strip-demo.stripprefix.prefixes=/api"
+      - "traefik.http.services.scalyns-api-demo.loadbalancer.server.port=4000"
+
+  # Expired demo workspaces are deleted by the worker on every poll.
+  scalyns_worker:
+    image: matheushygino/scalyns-api:v1.9.0
+    container_name: scalyns_worker_demo
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api
+    environment:
+      NODE_ENV: production
+      WORKER_NAME: scalyns-worker-demo
+      DEMO_MODE: "true"
+      INTERNAL_API_URL: http://scalyns_api:4000
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-120000}
+      WORKER_REQUEST_TIMEOUT_MS: ${WORKER_REQUEST_TIMEOUT_MS:-600000}
+    command: pnpm --filter @scalyns/worker start
+    networks:
+      - scalyns_internal
+
+  scalyns_crm_web:
+    image: matheushygino/scalyns-crm-web:v1.9.0
+    container_name: scalyns_crm_web_demo
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api
+    networks:
+      - edge
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-crm-demo.rule=Host(`demo.scalyns.cloud`)"
+      - "traefik.http.routers.scalyns-crm-demo.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-crm-demo.tls=true"
+      - "traefik.http.routers.scalyns-crm-demo.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-crm-demo.priority=10"
+      - "traefik.http.services.scalyns-crm-demo.loadbalancer.server.port=80"
+
+volumes:
+  scalyns_postgres_demo_data:
+  scalyns_crm_files_demo:
+
+networks:
+  edge:
+    external: true
+  scalyns_internal:
+    internal: true

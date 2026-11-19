@@ -12,6 +12,7 @@ export const organizations = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    sector: text("sector"),
     domain: text("domain"),
     primaryEmail: text("primary_email"),
     primaryPhone: text("primary_phone"),

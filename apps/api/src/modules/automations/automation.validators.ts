@@ -1,4 +1,6 @@
-import { z } from "zod";
+﻿import { z } from "zod";
+
+import { automationDefinitionSchema } from "./automation.definition.js";
 
 const conditionSchema = z.object({
   field: z.string().min(1),
@@ -12,17 +14,21 @@ const actionSchema = z.object({
   type: z.string().min(1).max(80),
 });
 
-export const createAutomationSchema = z.object({
-  actions: z.array(actionSchema).max(20).default([]),
-  conditions: z.array(conditionSchema).max(10).default([]),
+const automationBase = z.object({
+  actions: z.array(actionSchema).max(40).default([]),
+  conditions: z.array(conditionSchema).max(20).default([]),
+  definition: automationDefinitionSchema.optional(),
   description: z.string().max(1000).optional(),
   name: z.string().min(1).max(120),
   status: z.enum(["draft", "active", "paused"]).default("draft"),
   triggerConfig: z.record(z.unknown()).default({}),
-  triggerType: z.string().min(1).max(80),
+  triggerType: z.string().min(1).max(80).optional(),
 });
 
-export const updateAutomationSchema = createAutomationSchema.partial();
+export const createAutomationSchema = automationBase.refine((value) => Boolean(value.definition || value.triggerType), { message: "automation_trigger_required" });
+export const updateAutomationSchema = automationBase.partial().extend({ expectedVersion: z.number().int().positive().optional() });
+export const runAutomationSchema = z.object({ leadId: z.string().uuid(), requestId: z.string().uuid() }).strict();
+export const simulateAutomationSchema = z.object({ leadId: z.string().uuid() }).strict();
 
 export const createWebhookSchema = z.object({
   enabled: z.boolean().default(true),

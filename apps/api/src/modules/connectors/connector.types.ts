@@ -5,7 +5,7 @@ export interface ConnectorDefinition {
   label: string;
   description: string;
   icon: string;
-  provider: "google" | "meta" | "slack" | "jobber" | "csv_json" | "external_database";
+  provider: "google" | "google_calendar" | "meta" | "slack" | "jobber" | "quo" | "openai" | "deepseek" | "groq" | "openrouter" | "gemini" | "csv_json" | "external_database";
   supports: string[];
   oauthRequired: boolean;
   configFields: Array<{ key: string; label: string; type: "text" | "password" | "select" | "file"; required: boolean; options?: string[] }>;

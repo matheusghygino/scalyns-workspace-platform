@@ -1,0 +1,35 @@
+{
+  "created": "2026-10-29T03:14:04.046Z",
+  "platform": "linux/amd64",
+  "revision": "2889abddb0869815b5b2ea338e77772a01418f6e",
+  "sourceState": "working-tree",
+  "migration": "0047_communication_ai",
+  "scope": "OpenAI visibility fix only; API and Workspace remain v1.11.0-rc.1 / v1.9.0-rc.1",
+  "images": [
+    {
+      "app": "crm-web",
+      "tag": "matheushygino/scalyns-crm-web:v1.11.1-rc.1",
+      "id": "sha256:a3a4f7691399ff008ad003315a2e81f1d7cad6fd8044970b88bad870b45fe7c7",
+      "registry": "docker.io",
+      "published": true,
+      "indexDigest": "sha256:a3a4f7691399ff008ad003315a2e81f1d7cad6fd8044970b88bad870b45fe7c7",
+      "platformDigest": "sha256:4c86443d1e154a41aa34858c94e83977923a79acf78c207b7e3ec495d5041063"
+    }
+  ],
+  "unchanged": [
+    {
+      "app": "api",
+      "tag": "matheushygino/scalyns-api:v1.11.0-rc.1",
+      "indexDigest": "sha256:e30376c6fb384748be8cd1cab0797eb0cc25ddf06ce990aee9468fad45408f43"
+    },
+    {
+      "app": "platform-web",
+      "tag": "matheushygino/scalyns-platform-web:v1.9.0-rc.1",
+      "indexDigest": "sha256:d129c5750169630d1857859672e06a9dbb80ec6632b44d2611458d338e66b490"
+    }
+  ],
+  "archive": {
+    "path": "C:\\Users\\Matheus\\AppData\\Local\\Temp\\opencode\\scalyns-openai-catalog-v1.11.1-rc.1.tar",
+    "sha256": "f83390f609f162f53d178db4be1739d8da902bf0690db9f1e72d47e8ed7a88f5"
+  }
+}

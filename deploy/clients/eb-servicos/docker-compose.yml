@@ -18,7 +18,7 @@ services:
       - scalyns_internal
 
   scalyns_api:
-    image: matheushygino/scalyns-api:v0.2.6
+    image: matheushygino/scalyns-api:v1.6.1
     container_name: scalyns_api_eb
     restart: unless-stopped
     depends_on:
@@ -32,6 +32,7 @@ services:
       COOKIE_SECURE: "true"
       CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required}
       SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?SECRETS_ENCRYPTION_KEY is required}
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
       TRUSTED_ORIGINS: https://crm.eb-servicos.com
       PUBLIC_APP_URL: https://crm.eb-servicos.com
       PLATFORM_EMAIL_FROM: support@scalyns.cloud
@@ -52,9 +53,18 @@ services:
       META_APP_ID: ""
       META_APP_SECRET: ""
       META_REDIRECT_URI: ""
+      PRIVATE_FILE_DIR: /app/uploads/crm-private
+      GOOGLE_CALENDAR_CLIENT_ID: ${GOOGLE_CALENDAR_CLIENT_ID:-}
+      GOOGLE_CALENDAR_CLIENT_SECRET: ${GOOGLE_CALENDAR_CLIENT_SECRET:-}
+      GOOGLE_CALENDAR_REDIRECT_URI: ${GOOGLE_CALENDAR_REDIRECT_URI:-}
+      GOOGLE_CALENDAR_WEBHOOK_URL: ${GOOGLE_CALENDAR_WEBHOOK_URL:-}
+      CRM_PUBLIC_URL: ${CRM_PUBLIC_URL:-https://crm.eb-servicos.com}
       JOBBER_CLIENT_ID: ""
       JOBBER_CLIENT_SECRET: ""
       JOBBER_REDIRECT_URI: ""
+    volumes:
+      - scalyns_crm_files_eb:/app/uploads/crm-private
+
     command: sh -c "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"
     networks:
       - edge
@@ -71,8 +81,25 @@ services:
       - "traefik.http.middlewares.scalyns-api-strip-eb.stripprefix.prefixes=/api"
       - "traefik.http.services.scalyns-api-eb.loadbalancer.server.port=4000"
 
+  scalyns_worker:
+    image: matheushygino/scalyns-api:v1.6.1
+    container_name: scalyns_worker_eb
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api
+    environment:
+      NODE_ENV: production
+      WORKER_NAME: scalyns-worker-eb
+      INTERNAL_API_URL: http://scalyns_api:4000
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-300000}
+      WORKER_REQUEST_TIMEOUT_MS: ${WORKER_REQUEST_TIMEOUT_MS:-600000}
+    command: pnpm --filter @scalyns/worker start
+    networks:
+      - scalyns_internal
+
   scalyns_crm_web:
-    image: matheushygino/scalyns-crm-web:v0.2.6
+    image: matheushygino/scalyns-crm-web:v1.6.1
     container_name: scalyns_crm_web_eb
     restart: unless-stopped
     depends_on:
@@ -91,6 +118,7 @@ services:
 
 volumes:
   scalyns_postgres_eb_data:
+  scalyns_crm_files_eb:
 
 networks:
   edge:

@@ -6,6 +6,7 @@ export const erpVendors = pgTable("erp_vendors", {
   id: uuid("id").primaryKey().defaultRandom(),
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
   displayName: text("display_name").notNull(),
+  sector: text("sector"),
   vendorType: text("vendor_type").notNull().default("company"),
   status: text("status").notNull().default("active"),
   crmOrganizationId: uuid("crm_organization_id"),

@@ -3,6 +3,7 @@ export class ApiError extends Error {
     public readonly status: number,
     public readonly code: string,
     message = code,
+    public readonly details?: Record<string, unknown>,
   ) {
     super(message);
   }

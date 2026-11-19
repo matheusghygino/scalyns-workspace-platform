@@ -119,6 +119,10 @@ export const emailTemplates = pgTable(
     subject: text("subject").notNull(),
     textBody: text("text_body"),
     htmlBody: text("html_body"),
+    editorType: text("editor_type").default("code").notNull(),
+    designJson: jsonb("design_json").$type<Record<string, unknown>>(),
+    previewText: text("preview_text"),
+    folderName: text("folder_name"),
     variables: jsonb("variables").$type<string[]>().default(sql`'[]'::jsonb`).notNull(),
     status: text("status").default("draft").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -166,7 +170,13 @@ export const emailCampaignRecipients = pgTable(
     email: text("email").notNull(),
     name: text("name"),
     status: text("status").default("pending").notNull(),
+    providerMessageId: text("provider_message_id"),
     sentAt: timestamp("sent_at", { withTimezone: true }),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    delayedAt: timestamp("delayed_at", { withTimezone: true }),
+    bouncedAt: timestamp("bounced_at", { withTimezone: true }),
+    complainedAt: timestamp("complained_at", { withTimezone: true }),
+    heldAt: timestamp("held_at", { withTimezone: true }),
     openedAt: timestamp("opened_at", { withTimezone: true }),
     clickedAt: timestamp("clicked_at", { withTimezone: true }),
     failedAt: timestamp("failed_at", { withTimezone: true }),
@@ -178,6 +188,7 @@ export const emailCampaignRecipients = pgTable(
   (table) => ({
     campaignStatusIndex: index("email_campaign_recipients_campaign_status_index").on(table.campaignId, table.status),
     workspaceEmailIndex: index("email_campaign_recipients_workspace_email_index").on(table.workspaceId, table.email),
+    providerMessageIndex: index("email_campaign_recipients_provider_message_index").on(table.workspaceId, table.providerMessageId),
   }),
 );
 

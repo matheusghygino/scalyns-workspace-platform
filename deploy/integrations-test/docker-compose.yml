@@ -1,0 +1,87 @@
+name: scalyns-integration-test
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: synthetic
+      POSTGRES_PASSWORD: ${TEST_POSTGRES_PASSWORD:-local-integration-test-only}
+      POSTGRES_DB: scalyns_integration_test
+    volumes:
+      - integration_test_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U synthetic -d scalyns_integration_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  api:
+    image: ${SCALYNS_API_TEST_IMAGE:-matheushygino/scalyns-api:v1.14.0-rc.3}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${TEST_API_PORT:-4300}:4000"
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgresql://synthetic:${TEST_POSTGRES_PASSWORD:-local-integration-test-only}@postgres:5432/scalyns_integration_test
+      COOKIE_SECURE: "false"
+      CSRF_SECRET: ${TEST_CSRF_SECRET:-local-integration-csrf-test-only}
+      SECRETS_ENCRYPTION_KEY: ${TEST_SECRETS_ENCRYPTION_KEY:-local-integration-encryption-test-only}
+      INTERNAL_JOB_TOKEN: ${TEST_INTERNAL_JOB_TOKEN:-local-integration-worker-test-only}
+      TRUSTED_ORIGINS: http://localhost:${TEST_CRM_PORT:-3301},http://localhost:${TEST_WORKSPACE_PORT:-3300}
+      CRM_PUBLIC_URL: http://localhost:${TEST_CRM_PORT:-3301}
+      ERP_PUBLIC_URL: http://localhost:${TEST_ERP_PORT:-3302}
+      PUBLIC_APP_URL: http://localhost:${TEST_CRM_PORT:-3301}
+      WORKSPACE_PUBLIC_URL: http://localhost:${TEST_WORKSPACE_PORT:-3300}
+      INTEGRATION_HUB_ENABLED: "true"
+      INTEGRATION_RUNTIME_ENABLED: ${TEST_INTEGRATION_RUNTIME_ENABLED:-true}
+      # Chat is enabled; MCP stays off until a public HTTPS issuer/resource and OAuth client
+      # from the ChatGPT plugin screen are configured. See docs/integrations/assistant-mcp.md.
+      ASSISTANT_ENABLED: ${TEST_ASSISTANT_ENABLED:-true}
+      MCP_ENABLED: "false"
+      JOBBER_SYNC_INTERVAL_MINUTES: 15
+    command: sh -c "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"
+  worker:
+    image: ${SCALYNS_API_TEST_IMAGE:-matheushygino/scalyns-api:v1.14.0-rc.3}
+    depends_on:
+      - api
+    environment:
+      NODE_ENV: production
+      INTERNAL_API_URL: http://api:4000
+      INTERNAL_JOB_TOKEN: ${TEST_INTERNAL_JOB_TOKEN:-local-integration-worker-test-only}
+      WORKER_POLL_INTERVAL_MS: 30000
+      INTEGRATION_POLL_INTERVAL_MS: 15000
+      WORKER_NAME: integration-test-worker
+    command: pnpm --filter @scalyns/worker start
+    restart: unless-stopped
+  crm:
+    image: ${SCALYNS_CRM_TEST_IMAGE:-matheushygino/scalyns-crm-web:v1.14.0-rc.2}
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${TEST_CRM_PORT:-3301}:80"
+    environment:
+      SCALYNS_API_URL: http://localhost:${TEST_API_PORT:-4300}
+      SCALYNS_PLATFORM_URL: http://localhost:${TEST_WORKSPACE_PORT:-3300}
+  workspace:
+    image: ${SCALYNS_WORKSPACE_TEST_IMAGE:-matheushygino/scalyns-platform-web:v1.10.0-rc.2}
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${TEST_WORKSPACE_PORT:-3300}:80"
+    environment:
+      SCALYNS_API_URL: http://localhost:${TEST_API_PORT:-4300}
+      SCALYNS_CRM_URL: http://localhost:${TEST_CRM_PORT:-3301}
+      SCALYNS_ERP_URL: http://localhost:${TEST_ERP_PORT:-3302}
+      SCALYNS_PLATFORM_URL: http://localhost:${TEST_WORKSPACE_PORT:-3300}
+  erp:
+    image: ${SCALYNS_ERP_TEST_IMAGE:-matheushygino/scalyns-erp-web:v1.10.0-rc.2}
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${TEST_ERP_PORT:-3302}:80"
+    environment:
+      SCALYNS_API_URL: http://localhost:${TEST_API_PORT:-4300}
+      SCALYNS_PLATFORM_URL: http://localhost:${TEST_WORKSPACE_PORT:-3300}
+volumes:
+  integration_test_data:

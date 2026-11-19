@@ -18,7 +18,7 @@ services:
       - scalyns_internal
 
   scalyns_api:
-    image: matheushygino/scalyns-api:v0.2.16
+    image: matheushygino/scalyns-api:v1.16.0-rc.3
     container_name: scalyns_api_jsm
     restart: unless-stopped
     depends_on:
@@ -43,26 +43,53 @@ services:
       PLATFORM_SMTP_USERNAME: ${PLATFORM_SMTP_USERNAME:?PLATFORM_SMTP_USERNAME is required}
       PLATFORM_SMTP_PASSWORD: ${PLATFORM_SMTP_PASSWORD:?PLATFORM_SMTP_PASSWORD is required}
       MAX_JSON_BODY_BYTES: 1000000
+      EMAIL_ASSET_DIR: /app/uploads/email-assets
       AUTH_RATE_LIMIT_MAX: 20
       AUTH_RATE_LIMIT_WINDOW_MS: 900000
-      GOOGLE_CLIENT_ID: ""
-      GOOGLE_CLIENT_SECRET: ""
-      GOOGLE_REDIRECT_URI: ""
-      GOOGLE_ADS_DEVELOPER_TOKEN: ""
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://crm.jsmcleaningsolutions.com/api/connectors/google/callback}
+      GOOGLE_ADS_DEVELOPER_TOKEN: ${GOOGLE_ADS_DEVELOPER_TOKEN:-}
       META_APP_ID: ""
       META_APP_SECRET: ""
       META_REDIRECT_URI: ""
+      PRIVATE_FILE_DIR: /app/uploads/crm-private
+      GOOGLE_CALENDAR_CLIENT_ID: ${GOOGLE_CALENDAR_CLIENT_ID:-}
+      GOOGLE_CALENDAR_CLIENT_SECRET: ${GOOGLE_CALENDAR_CLIENT_SECRET:-}
+      GOOGLE_CALENDAR_REDIRECT_URI: ${GOOGLE_CALENDAR_REDIRECT_URI:-}
+      GOOGLE_CALENDAR_WEBHOOK_URL: ${GOOGLE_CALENDAR_WEBHOOK_URL:-}
+      CRM_PUBLIC_URL: ${CRM_PUBLIC_URL:-https://crm.jsmcleaningsolutions.com}
       JOBBER_CLIENT_ID: ""
       JOBBER_CLIENT_SECRET: ""
       JOBBER_REDIRECT_URI: ""
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      INTEGRATION_HUB_ENABLED: ${INTEGRATION_HUB_ENABLED:-true}
+      INTEGRATION_RUNTIME_ENABLED: ${INTEGRATION_RUNTIME_ENABLED:-true}
+      MARKETING_SEQUENCES_ENABLED: ${MARKETING_SEQUENCES_ENABLED:-true}
+      JOBBER_SYNC_INTERVAL_MINUTES: ${JOBBER_SYNC_INTERVAL_MINUTES:-15}
+      JOBBER_SYNC_BATCH_SIZE: ${JOBBER_SYNC_BATCH_SIZE:-3}
+      MCP_ENABLED: ${MCP_ENABLED:-false}
+      MCP_AUTH_ISSUER: ${MCP_AUTH_ISSUER:-}
+      MCP_RESOURCE_URL: ${MCP_RESOURCE_URL:-}
+      MCP_API_RESOURCE_URL: ${MCP_API_RESOURCE_URL:-}
+      MCP_CONSENT_URL: ${MCP_CONSENT_URL:-}
+      MCP_OAUTH_STORAGE_KEY: ${MCP_OAUTH_STORAGE_KEY:-}
+      MCP_OAUTH_SIGNING_JWKS: ${MCP_OAUTH_SIGNING_JWKS:-}
+      MCP_OAUTH_CLIENTS_JSON: ${MCP_OAUTH_CLIENTS_JSON:-[]}
+      MCP_EXECUTOR_CLIENTS_JSON: ${MCP_EXECUTOR_CLIENTS_JSON:-[]}
+      MCP_API_CLIENT_ID: ${MCP_API_CLIENT_ID:-}
+      MCP_API_CLIENT_SECRET: ${MCP_API_CLIENT_SECRET:-}
     command: sh -c "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"
+    volumes:
+      - scalyns_email_assets_jsm:/app/uploads/email-assets
+      - scalyns_crm_files_jsm:/app/uploads/crm-private
     networks:
       - edge
       - scalyns_internal
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=edge"
-      - "traefik.http.routers.scalyns-api-jsm.rule=Host(`crm.jsmcleaningsolutions.com`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.scalyns-api-jsm.rule=Host(`crm.jsmcleaningsolutions.com`) && PathPrefix(`/api`) && !PathPrefix(`/api/internal`)"
       - "traefik.http.routers.scalyns-api-jsm.entrypoints=websecure"
       - "traefik.http.routers.scalyns-api-jsm.tls=true"
       - "traefik.http.routers.scalyns-api-jsm.tls.certresolver=mytlschallenge"
@@ -70,9 +97,39 @@ services:
       - "traefik.http.routers.scalyns-api-jsm.middlewares=scalyns-api-strip-jsm"
       - "traefik.http.middlewares.scalyns-api-strip-jsm.stripprefix.prefixes=/api"
       - "traefik.http.services.scalyns-api-jsm.loadbalancer.server.port=4000"
+      - "traefik.http.routers.scalyns-api-jsm-machine.rule=Host(`crm.jsmcleaningsolutions.com`) && (PathPrefix(`/oauth`) || PathPrefix(`/.well-known`) || PathPrefix(`/assistant-query`))"
+      - "traefik.http.routers.scalyns-api-jsm-machine.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-api-jsm-machine.tls=true"
+      - "traefik.http.routers.scalyns-api-jsm-machine.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-api-jsm-machine.priority=110"
+      - "traefik.http.routers.scalyns-api-jsm-machine.service=scalyns-api-jsm"
+      - "traefik.http.routers.scalyns-api-jsm-command.rule=Host(`crm.jsmcleaningsolutions.com`) && PathPrefix(`/assistant-command/`) && Method(`POST`)"
+      - "traefik.http.routers.scalyns-api-jsm-command.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-api-jsm-command.tls=true"
+      - "traefik.http.routers.scalyns-api-jsm-command.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-api-jsm-command.priority=111"
+      - "traefik.http.routers.scalyns-api-jsm-command.service=scalyns-api-jsm"
+
+  scalyns_worker:
+    image: matheushygino/scalyns-api:v1.16.0-rc.3
+    container_name: scalyns_worker_jsm
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api
+    environment:
+      NODE_ENV: production
+      WORKER_NAME: scalyns-worker-jsm
+      INTERNAL_API_URL: http://scalyns_api:4000
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-300000}
+      WORKER_REQUEST_TIMEOUT_MS: ${WORKER_REQUEST_TIMEOUT_MS:-600000}
+      INTEGRATION_POLL_INTERVAL_MS: ${INTEGRATION_POLL_INTERVAL_MS:-15000}
+    command: pnpm --filter @scalyns/worker start
+    networks:
+      - scalyns_internal
 
   scalyns_crm_web:
-    image: matheushygino/scalyns-crm-web:v0.2.16
+    image: matheushygino/scalyns-crm-web:v1.16.0-rc.3
     container_name: scalyns_crm_web_jsm
     restart: unless-stopped
     depends_on:
@@ -91,6 +148,8 @@ services:
 
 volumes:
   scalyns_postgres_jsm_data:
+  scalyns_crm_files_jsm:
+  scalyns_email_assets_jsm:
 
 networks:
   edge:

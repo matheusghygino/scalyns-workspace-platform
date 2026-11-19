@@ -5,4 +5,40 @@
 body {
   margin: 0;
   min-width: 320px;
+  background: var(--scalyns-surface-canvas);
+  color: var(--scalyns-text-primary);
 }
+
+/* Keep the dashboard's action group wrapping inside narrow mobile headers. */
+.erp-dashboard-header > div > div:last-child {
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
+}
+
+/* Transitional mapping for existing ERP pages while their components migrate to @scalyns/ui.
+   Scope it to legacy content: shared shell/overlays already use semantic tokens. */
+.erp-legacy-content .bg-white { background-color: var(--scalyns-surface-panel); }
+.erp-legacy-content :is(.bg-slate-50, .bg-slate-100) { background-color: var(--scalyns-surface-canvas); }
+.erp-legacy-content .bg-slate-200 { background-color: var(--scalyns-surface-panel-muted); }
+.erp-legacy-content :is(.bg-slate-900, .bg-slate-950) { background-color: var(--scalyns-action); }
+.erp-legacy-content :is(.hover\:bg-slate-50, .hover\:bg-slate-100):hover { background-color: var(--scalyns-surface-panel-muted); }
+.erp-legacy-content .hover\:bg-slate-800:hover { background-color: var(--scalyns-action-hover); }
+.erp-legacy-content :is(.text-slate-700, .text-slate-800, .text-slate-900, .text-slate-950) { color: var(--scalyns-text-primary); }
+.erp-legacy-content :is(.text-slate-500, .text-slate-600) { color: var(--scalyns-text-muted); }
+.erp-legacy-content .text-slate-400 { color: var(--scalyns-text-subtle); }
+.erp-legacy-content :is(.hover\:text-slate-900, .hover\:text-slate-950):hover { color: var(--scalyns-text-primary); }
+.erp-legacy-content :is(.border-slate-100, .border-slate-200) { border-color: var(--scalyns-surface-border); }
+.erp-legacy-content .border-slate-900 { border-color: var(--scalyns-action); }
+.erp-legacy-content .divide-slate-100 > :not([hidden]) ~ :not([hidden]) { border-color: var(--scalyns-surface-border); }
+.erp-legacy-content :is(.bg-red-50, .bg-red-100) { background-color: var(--scalyns-danger-soft); }
+.erp-legacy-content :is(.text-red-600, .text-red-700, .text-red-800) { color: var(--scalyns-danger-foreground); }
+.erp-legacy-content :is(.bg-green-50, .bg-green-100, .bg-emerald-50, .bg-emerald-100) { background-color: var(--scalyns-success-soft); }
+.erp-legacy-content :is(.text-green-600, .text-green-700, .text-green-800, .text-emerald-600, .text-emerald-700, .text-emerald-800) { color: var(--scalyns-success-foreground); }
+.erp-legacy-content :is(.bg-blue-50, .bg-blue-100, .bg-violet-100, .bg-sky-50, .bg-sky-100) { background-color: var(--scalyns-info-soft); }
+.erp-legacy-content :is(.text-blue-600, .text-blue-700, .text-blue-800, .text-violet-800, .text-sky-600, .text-sky-800) { color: var(--scalyns-info-foreground); }
+.erp-legacy-content :is(.bg-amber-50, .bg-amber-100, .bg-yellow-50, .bg-yellow-100) { background-color: var(--scalyns-warning-soft); }
+.erp-legacy-content :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-yellow-700, .text-yellow-800) { color: var(--scalyns-warning-foreground); }
+.erp-legacy-content :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { background-color: var(--scalyns-surface-panel); color: var(--scalyns-text-primary); }
+.erp-legacy-content :is(button, a, input, select, textarea):focus-visible { outline: 2px solid var(--scalyns-focus-ring); outline-offset: 2px; }
+.erp-legacy-content .rounded-\[22px\] { border-radius: var(--scalyns-radius-panel); }

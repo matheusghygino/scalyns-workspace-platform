@@ -1,9 +1,11 @@
-import { index, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { boolean, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 import { activityTags } from "./activity-tags.js";
 import { contacts } from "./contacts.js";
 import { leads } from "./leads.js";
 import { organizations } from "./organizations.js";
+import { teams } from "./teams.js";
 import { workspaceMemberships } from "./workspace-memberships.js";
 import { workspaces } from "./workspaces.js";
 
@@ -18,6 +20,16 @@ export const activities = pgTable(
     status: text("status").default("pending").notNull(),
     priority: text("priority").default("medium").notNull(),
     dueAt: timestamp("due_at", { withTimezone: true }),
+    startAt: timestamp("start_at", { withTimezone: true }),
+    endAt: timestamp("end_at", { withTimezone: true }),
+    timezone: text("timezone").default("UTC").notNull(),
+    allDay: boolean("all_day").default(false).notNull(),
+    visibility: text("visibility").$type<"workspace" | "team" | "personal">().default("personal").notNull(),
+    teamId: uuid("team_id").references(() => teams.id, { onDelete: "restrict" }),
+    reminderMinutes: jsonb("reminder_minutes").$type<number[]>().default(sql`'[]'::jsonb`).notNull(),
+    reminderChannel: text("reminder_channel").$type<"none" | "local" | "google">().default("none").notNull(),
+    calendarSyncEnabled: boolean("calendar_sync_enabled").default(false).notNull(),
+    version: integer("version").default(1).notNull(),
     completedAt: timestamp("completed_at", { withTimezone: true }),
     completedByMembershipId: uuid("completed_by_membership_id").references(() => workspaceMemberships.id, { onDelete: "set null" }),
     ownerMembershipId: uuid("owner_membership_id").notNull().references(() => workspaceMemberships.id, { onDelete: "restrict" }),
@@ -39,6 +51,8 @@ export const activities = pgTable(
     statusDueIndex: index("activities_workspace_status_due_index").on(table.workspaceId, table.status, table.dueAt),
     typeIndex: index("activities_workspace_type_index").on(table.workspaceId, table.type),
     workspaceArchivedIndex: index("activities_workspace_archived_index").on(table.workspaceId, table.archivedAt),
+    scheduleIndex: index("activities_workspace_start_index").on(table.workspaceId, table.startAt),
+    visibilityIndex: index("activities_workspace_visibility_team_index").on(table.workspaceId, table.visibility, table.teamId),
   }),
 );
 

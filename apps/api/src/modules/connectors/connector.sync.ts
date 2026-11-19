@@ -1,16 +1,29 @@
 import type { db } from "@scalyns/db";
-import { analyticsDatasets, analyticsMetrics, analyticsDimensions, connectorConfigs, jobberClients, jobberInvoices, jobberJobs, jobberRequests, jobberSyncState, jobberVisits, oauthTokens } from "@scalyns/db";
-import { and, desc, eq } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { analyticsDatasets, analyticsMetrics, analyticsDimensions, connectorConfigs, jobberClients, jobberInvoices, jobberJobs, jobberRequests, jobberSyncRuns, jobberSyncState, jobberVisits, oauthTokens } from "@scalyns/db";
+import { and, asc, desc, eq, isNull, lte, or } from "drizzle-orm";
 
 import { decryptSecret, encryptSecret } from "../../shared/crypto/secrets.js";
-import { badRequest } from "../../shared/http/errors.js";
+import { badRequest, conflict } from "../../shared/http/errors.js";
+import { assertIntegrationUse } from "../integrations/integration.policy.js";
 import { getConnectorConfig, readJobberOAuthCredentials } from "./connector.service.js";
+import { projectJobberToCrm } from "./jobber-crm.service.js";
 import { fetchGoogleAdsData, GOOGLE_ADS_DIMENSIONS_MAP, GOOGLE_ADS_METRICS_MAP } from "./providers/google-ads.provider.js";
 import { fetchGa4Data, GA4_DIMENSIONS_MAP, GA4_METRICS_MAP } from "./providers/google-analytics.provider.js";
+import { fetchGoogleLocalServicesLeads } from "./providers/google-local-services.provider.js";
+import { reconcileAcquisitionLeads, upsertAcquisitionLead } from "../acquisition/acquisition.service.js";
+import type { IntegrationExecution } from "../integrations/integration.execution.js";
+import { persistentJobberSupport } from "../integrations/integration.catalog.js";
+import { syncJobberServiceHistory } from "../services/service-history.service.js";
+import { reconcileCustomerLifecycle, resolveLifecycleActor } from "../lifecycle/lifecycle.service.js";
 
-export async function syncConnector(database: typeof db, configId: string, actor: { googleAdsDeveloperToken?: string; jobberClientId?: string; jobberClientSecret?: string; secretsEncryptionKey?: string; workspaceId: string }) {
+const activeJobberSyncs = new Set<string>();
+
+export async function syncConnector(database: typeof db, configId: string, actor: { googleClientId?: string; googleClientSecret?: string; googleAdsDeveloperToken?: string; jobberClientId?: string; jobberClientSecret?: string; secretsEncryptionKey?: string; workspaceId: string }, options: { trigger?: "manual" | "scheduled"; execution?: IntegrationExecution } = {}) {
   const config = await getConnectorConfig(database, actor.workspaceId, configId);
   const { connectorKey } = config;
+  const capability = connectorKey === "jobber" ? "jobber.sync" : connectorKey === "google_ads" ? "ads.read" : connectorKey === "google_local_services" ? "local_services.read" : "analytics.read";
+  await assertIntegrationUse(database, actor.workspaceId, config.id, capability);
 
   if (connectorKey === "google_analytics") {
     return syncGoogleAnalytics(database, config, actor);
@@ -20,49 +33,115 @@ export async function syncConnector(database: typeof db, configId: string, actor
     return syncGoogleAds(database, config, actor);
   }
 
+  if (connectorKey === "google_local_services") {
+    return syncGoogleLocalServices(database, config, actor);
+  }
+
   if (connectorKey === "csv_json") {
     return syncCsvJson(database, config, actor);
   }
 
   if (connectorKey === "jobber") {
-    return syncJobber(database, config, actor);
+    if (options.execution && !persistentJobberSupport(config.config).available) throw badRequest("integration_legacy_effects_required");
+    if (!options.execution && config.runtimeLeaseUntil && config.runtimeLeaseUntil > new Date()) throw badRequest("jobber_sync_already_running");
+    if (activeJobberSyncs.has(config.id)) throw badRequest("jobber_sync_already_running");
+    activeJobberSyncs.add(config.id);
+    try {
+      return await syncJobber(database, config, actor, options.trigger ?? "manual", options.execution);
+    } finally {
+      activeJobberSyncs.delete(config.id);
+    }
   }
 
   throw badRequest("sync_not_implemented_for_connector");
+}
+
+export async function syncDueJobberConnectors(database: typeof db, actor: { jobberClientId?: string; jobberClientSecret?: string; secretsEncryptionKey?: string }, options: { batchSize: number; intervalMinutes: number }) {
+  const dueBefore = new Date(Date.now() - options.intervalMinutes * 60_000);
+  const configs = await database.select().from(connectorConfigs).where(and(
+    eq(connectorConfigs.connectorKey, "jobber"),
+    eq(connectorConfigs.enabled, true),
+    eq(connectorConfigs.status, "connected"),
+    or(isNull(connectorConfigs.lastSyncAt), lte(connectorConfigs.lastSyncAt, dueBefore)),
+  )).orderBy(asc(connectorConfigs.lastSyncAt)).limit(options.batchSize);
+
+  const results: Array<{ configId: string; error?: string; ok: boolean; workspaceId: string }> = [];
+  for (const config of configs) {
+    try {
+      await syncConnector(database, config.id, { ...actor, workspaceId: config.workspaceId }, { trigger: "scheduled" });
+      results.push({ configId: config.id, ok: true, workspaceId: config.workspaceId });
+    } catch (error) {
+      results.push({ configId: config.id, error: errorMessage(error), ok: false, workspaceId: config.workspaceId });
+    }
+  }
+  return { processed: results.length, results };
 }
 
 async function syncJobber(
   database: typeof db,
   config: Awaited<ReturnType<typeof getConnectorConfig>>,
   actor: { jobberClientId?: string; jobberClientSecret?: string; secretsEncryptionKey?: string; workspaceId: string },
+  trigger: "manual" | "scheduled",
+  execution?: IntegrationExecution,
 ) {
+  const persist: IntegrationExecution["persist"] = execution?.persist ?? ((operation) => operation(database));
+  const [run] = await persist((database) => database.insert(jobberSyncRuns).values({ connectorConfigId: config.id, trigger, workspaceId: actor.workspaceId, integrationJobId: execution?.jobId, integrationAttempt: execution?.attempt }).returning());
+  if (!run) throw new Error("jobber_sync_run_create_failed");
+  try {
   const token = await getLatestOAuthToken(database, config.id, actor.workspaceId, "jobber");
   if (!token) throw badRequest("jobber_not_connected");
   const accessToken = decryptSecret(token.accessToken, actor.secretsEncryptionKey) ?? token.accessToken;
   const syncState = await getJobberSyncState(database, config.id, actor.workspaceId);
-  const summary = await fetchJobberSummary(accessToken, syncState).catch(async (error) => {
+  const summary = await fetchJobberSummary(accessToken, syncState, execution).catch(async (error) => {
     if (!(error instanceof JobberUnauthorizedError)) throw error;
-    const refreshed = await refreshJobberToken(database, config, token, actor);
-    return fetchJobberSummary(refreshed.accessToken, syncState);
+    const refreshed = await refreshJobberToken(database, config, token, actor, execution);
+    return fetchJobberSummary(refreshed.accessToken, syncState, execution);
   });
-  await persistJobberSummary(database, config.id, actor.workspaceId, summary);
+  const previousAccount = objectValue(objectValue(config.config.jobber).account);
+  const nextAccountId = stringValue(summary.account.id);
+  const previousAccountId = stringValue(previousAccount.id);
+  if (execution && !nextAccountId) throw badRequest("jobber_account_verification_failed");
+  if (previousAccountId && nextAccountId && previousAccountId !== nextAccountId) throw badRequest("jobber_account_mismatch_reconnect_required");
+  await persist((database) => persistJobberSummary(database, config.id, actor.workspaceId, summary));
+  const projectionSummary = await projectJobberToCrm(database, config, execution);
 
   const nextConfig = {
     ...config.config,
     jobber: {
       ...objectValue(config.config.jobber),
       account: summary.account,
-      lastSyncSummary: jobberSummaryForConfig(summary),
-      readOnly: true,
+      lastSyncSummary: { ...jobberSummaryForConfig(summary), projectionSummary },
+      readOnly: !jobberAutomationEnabled(config.config),
     },
   };
 
+  await persist(async (database) => {
   await database
     .update(connectorConfigs)
     .set({ config: nextConfig, lastError: null, lastSyncAt: new Date(), status: "connected", updatedAt: new Date() })
-    .where(and(eq(connectorConfigs.id, config.id), eq(connectorConfigs.workspaceId, actor.workspaceId)));
+    .where(and(eq(connectorConfigs.id, config.id), eq(connectorConfigs.workspaceId, actor.workspaceId), eq(connectorConfigs.version, config.version)))
+    .returning({ id: connectorConfigs.id }).then((rows) => { if (!rows.length) throw conflict("integration_changed"); });
 
-  return jobberSummaryForConfig(summary);
+  await database.update(jobberSyncRuns).set({ accountJobberId: nextAccountId, completedAt: new Date(), errors: summary.errors, fetchedCounts: summary.sampleCounts, projectionSummary, status: Object.keys(summary.errors).length || projectionSummary.failed ? "partial" : "succeeded" }).where(eq(jobberSyncRuns.id, run.id));
+  });
+
+  // Reclassify the imported customers immediately instead of waiting for the periodic lifecycle worker.
+  try {
+    const lifecycleActor = await resolveLifecycleActor(database, actor.workspaceId);
+    if (lifecycleActor) await reconcileCustomerLifecycle(database, actor.workspaceId, lifecycleActor);
+  } catch { /* lifecycle must not fail the provider sync */ }
+
+  const completedEntities = Object.entries(summary.cursors).filter(([, cursor]) => !cursor).map(([entity]) => entity);
+  const pending = Object.values(summary.cursors).some(Boolean);
+  return { ...jobberSummaryForConfig(summary), projectionSummary, runtime: { fetchedCounts: summary.sampleCounts, projectionCounts: projectionSummary, hasMore: pending, completedEntities, cursorHash: createHash("sha256").update(JSON.stringify(summary.cursors)).digest("hex") } };
+  } catch (error) {
+    const message = errorMessage(error);
+    await Promise.all([
+      database.update(jobberSyncRuns).set({ completedAt: new Date(), errors: { sync: execution ? "integration_sync_failed" : message }, status: "failed" }).where(and(eq(jobberSyncRuns.id, run.id), eq(jobberSyncRuns.status, "running"))),
+      database.update(connectorConfigs).set({ lastError: execution ? "integration_sync_failed" : message, updatedAt: new Date() }).where(and(eq(connectorConfigs.id, config.id), eq(connectorConfigs.workspaceId, actor.workspaceId), eq(connectorConfigs.version, config.version))),
+    ]);
+    throw error;
+  }
 }
 
 async function getLatestOAuthToken(database: typeof db, connectorConfigId: string, workspaceId: string, provider: string) {
@@ -80,10 +159,12 @@ async function refreshJobberToken(
   config: Awaited<ReturnType<typeof getConnectorConfig>>,
   token: NonNullable<Awaited<ReturnType<typeof getLatestOAuthToken>>>,
   actor: { jobberClientId?: string; jobberClientSecret?: string; secretsEncryptionKey?: string; workspaceId: string },
+  execution?: IntegrationExecution,
 ) {
   const credentials = readJobberOAuthCredentials(config.config, actor);
   const refreshToken = decryptSecret(token.refreshToken ?? undefined, actor.secretsEncryptionKey) ?? token.refreshToken;
   if (!credentials.clientId || !credentials.clientSecret || !refreshToken) throw badRequest("jobber_reconnect_required");
+  await execution?.beforeNetwork();
   const response = await fetch("https://api.getjobber.com/api/oauth/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -93,17 +174,19 @@ async function refreshJobberToken(
       grant_type: "refresh_token",
       refresh_token: refreshToken,
     }).toString(),
+    signal: AbortSignal.timeout(30_000),
   });
   const data = await response.json() as { access_token?: string; error?: string; expires_in?: number; refresh_token?: string; scope?: string };
-  if (!response.ok || !data.access_token) throw badRequest(data.error ?? "jobber_reconnect_required");
+  if (!response.ok || !data.access_token) throw badRequest("jobber_reconnect_required");
 
-  await database.update(oauthTokens).set({
+  const persist: IntegrationExecution["persist"] = execution?.persist ?? ((operation) => operation(database));
+  await persist((database) => database.update(oauthTokens).set({
     accessToken: encryptSecret(data.access_token, actor.secretsEncryptionKey) ?? data.access_token,
     expiresAt: data.expires_in ? new Date(Date.now() + data.expires_in * 1000) : null,
     refreshToken: data.refresh_token ? encryptSecret(data.refresh_token, actor.secretsEncryptionKey) : token.refreshToken,
     scope: data.scope ?? token.scope,
     updatedAt: new Date(),
-  }).where(eq(oauthTokens.id, token.id));
+  }).where(eq(oauthTokens.id, token.id)));
 
   return { accessToken: data.access_token };
 }
@@ -118,7 +201,7 @@ class JobberThrottleError extends JobberGraphqlError {
 
 const JOBBER_GRAPHQL_VERSION = "2025-04-16";
 const JOBBER_MAX_PAGES_PER_ENTITY = 10;
-const JOBBER_PAGE_SIZE = 10;
+const JOBBER_PAGE_SIZE = 25;
 const JOBBER_QUERY_DELAY_MS = 300;
 const JOBBER_THROTTLE_MAX_RETRIES = 3;
 const JOBBER_THROTTLE_MAX_WAIT_MS = 30_000;
@@ -128,18 +211,19 @@ async function getJobberSyncState(database: typeof db, connectorConfigId: string
   return Object.fromEntries(rows.map((row) => [row.entity, row]));
 }
 
-async function fetchJobberSummary(accessToken: string, syncState: Record<string, { lastCursor: string | null } | undefined>) {
+async function fetchJobberSummary(accessToken: string, syncState: Record<string, { lastCursor: string | null } | undefined>, execution?: IntegrationExecution) {
   const errors: Record<string, string> = {};
   const cursors: Record<string, string | null> = {};
-  const accountPayload = await jobberGraphql(accessToken, "query ScalynsJobberAccount { account { id name phone createdAt } }").catch((error) => {
+  const accountPayload = await jobberGraphql(accessToken, "query ScalynsJobberAccount { account { id name phone createdAt } }", execution).catch((error) => {
+    if (execution || error instanceof JobberUnauthorizedError) throw error;
     errors.account = errorMessage(error);
     return {};
   });
-  const clients = await fetchJobberEntity(accessToken, "clients", "id name isCompany isLead createdAt updatedAt jobberWebUri defaultEmails phones { number }", errors, cursors, syncState.clients?.lastCursor);
-  const requests = await fetchJobberEntity(accessToken, "requests", "id title requestStatus source contactName email phone createdAt updatedAt jobberWebUri client { id name }", errors, cursors, syncState.requests?.lastCursor);
-  const jobs = await fetchJobberEntity(accessToken, "jobs", "id jobNumber title jobStatus jobType total startAt endAt completedAt createdAt updatedAt jobberWebUri client { id name }", errors, cursors, syncState.jobs?.lastCursor);
-  const visits = await fetchJobberEntity(accessToken, "visits", "id title visitStatus isComplete startAt endAt completedAt createdAt job { id jobNumber title } client { id name }", errors, cursors, syncState.visits?.lastCursor);
-  const invoices = await fetchJobberEntity(accessToken, "invoices", "id invoiceNumber invoiceStatus subject issuedDate dueDate receivedDate createdAt updatedAt jobberWebUri client { id name }", errors, cursors, syncState.invoices?.lastCursor);
+  const clients = await fetchJobberEntity(accessToken, "clients", "id name isCompany isLead createdAt updatedAt jobberWebUri defaultEmails phones { number }", errors, cursors, syncState.clients?.lastCursor, execution);
+  const requests = await fetchJobberEntity(accessToken, "requests", "id title requestStatus source contactName email phone createdAt updatedAt jobberWebUri client { id name }", errors, cursors, syncState.requests?.lastCursor, execution);
+  const jobs = await fetchJobberEntity(accessToken, "jobs", "id jobNumber title jobStatus jobType total startAt endAt completedAt createdAt updatedAt jobberWebUri client { id name }", errors, cursors, syncState.jobs?.lastCursor, execution);
+  const visits = await fetchJobberEntity(accessToken, "visits", "id title visitStatus isComplete startAt endAt completedAt createdAt job { id jobNumber title } client { id name }", errors, cursors, syncState.visits?.lastCursor, execution);
+  const invoices = await fetchJobberEntity(accessToken, "invoices", "id invoiceNumber invoiceStatus subject issuedDate dueDate receivedDate createdAt updatedAt jobberWebUri client { id name }", errors, cursors, syncState.invoices?.lastCursor, execution);
   return {
     account: objectValue(objectValue(accountPayload).account),
     cursors,
@@ -152,47 +236,41 @@ async function fetchJobberSummary(accessToken: string, syncState: Record<string,
   };
 }
 
-async function fetchJobberEntity(accessToken: string, field: string, selection: string, errors: Record<string, string>, cursors: Record<string, string | null>, cursor: string | null | undefined) {
-  const result = await fetchJobberConnectionWithFallback(accessToken, field, selection, errors, cursor ?? undefined);
+async function fetchJobberEntity(accessToken: string, field: string, selection: string, errors: Record<string, string>, cursors: Record<string, string | null>, cursor: string | null | undefined, execution?: IntegrationExecution) {
+  if (execution?.completedEntities.includes(field)) { cursors[field] = null; return []; }
+  const result = await fetchJobberConnectionWithFallback(accessToken, field, selection, errors, cursor ?? undefined, execution);
   cursors[field] = result.hasNextPage ? result.endCursor ?? cursor ?? null : null;
   if (result.hasNextPage) errors[field] = [errors[field], `Paused after ${result.nodes.length} records to avoid Jobber rate limits. Run sync again to continue.`].filter(Boolean).join(" ");
   return result.nodes;
 }
 
-async function fetchJobberConnectionWithFallback(accessToken: string, field: string, selection: string, errors: Record<string, string>, cursor?: string) {
+async function fetchJobberConnectionWithFallback(accessToken: string, field: string, selection: string, errors: Record<string, string>, cursor?: string, execution?: IntegrationExecution) {
   try {
-    return await fetchJobberConnection(accessToken, field, selection, cursor);
+    return await fetchJobberConnection(accessToken, field, selection, cursor, execution);
   } catch (error) {
-    if (error instanceof JobberUnauthorizedError) throw error;
+    if (execution || error instanceof JobberUnauthorizedError) throw error;
     if (error instanceof JobberThrottleError) {
       errors[field] = errorMessage(error);
       return { endCursor: cursor, hasNextPage: Boolean(cursor), nodes: [] };
     }
     errors[field] = errorMessage(error);
-    try {
-      const fallback = await fetchJobberConnection(accessToken, field, "id", cursor);
-      errors[field] = `${errors[field]} Fallback imported IDs only.`;
-      return fallback;
-    } catch (fallbackError) {
-      if (fallbackError instanceof JobberUnauthorizedError) throw fallbackError;
-      if (fallbackError instanceof JobberThrottleError) errors[field] = `${errors[field]} Fallback skipped: ${errorMessage(fallbackError)}`;
-      else errors[field] = `${errors[field]} Fallback failed: ${errorMessage(fallbackError)}`;
-      return { endCursor: cursor, hasNextPage: Boolean(cursor), nodes: [] };
-    }
+    return { endCursor: cursor, hasNextPage: Boolean(cursor), nodes: [] };
   }
 }
 
-async function fetchJobberConnection(accessToken: string, field: string, selection: string, startingCursor?: string) {
+async function fetchJobberConnection(accessToken: string, field: string, selection: string, startingCursor?: string, execution?: IntegrationExecution) {
   const nodes: Record<string, unknown>[] = [];
   let cursor = startingCursor;
   let hasNextPage = Boolean(cursor);
   for (let page = 0; page < JOBBER_MAX_PAGES_PER_ENTITY; page += 1) {
     const after = cursor ? `, after: ${JSON.stringify(cursor)}` : "";
     const query = `query ScalynsJobberConnection { ${field}(first: ${JOBBER_PAGE_SIZE}${after}) { nodes { ${selection} } pageInfo { hasNextPage endCursor } } }`;
-    const data = await jobberGraphql(accessToken, query);
+    const data = await jobberGraphql(accessToken, query, execution);
     const connection = objectValue(data[field]);
+    if (execution && (!Array.isArray(connection.nodes) || !connection.pageInfo)) throw new JobberGraphqlError("jobber_response_invalid");
     nodes.push(...connectionNodes(connection));
     const pageInfo = objectValue(connection.pageInfo);
+    if (execution && pageInfo.hasNextPage === true && (!stringValue(pageInfo.endCursor) || pageInfo.endCursor === cursor)) throw new JobberGraphqlError("jobber_cursor_invalid");
     hasNextPage = pageInfo.hasNextPage === true && Boolean(stringValue(pageInfo.endCursor));
     if (!hasNextPage) break;
     cursor = stringValue(pageInfo.endCursor);
@@ -201,13 +279,14 @@ async function fetchJobberConnection(accessToken: string, field: string, selecti
   return { endCursor: cursor, hasNextPage, nodes };
 }
 
-async function jobberGraphql(accessToken: string, query: string) {
+async function jobberGraphql(accessToken: string, query: string, execution?: IntegrationExecution) {
   let lastThrottle: JobberThrottleError | undefined;
   for (let attempt = 0; attempt <= JOBBER_THROTTLE_MAX_RETRIES; attempt += 1) {
     try {
-      return await jobberGraphqlOnce(accessToken, query);
+      return await jobberGraphqlOnce(accessToken, query, execution);
     } catch (error) {
       if (!(error instanceof JobberThrottleError) || attempt === JOBBER_THROTTLE_MAX_RETRIES) throw error;
+      if (execution && error.retryAfterMs > JOBBER_THROTTLE_MAX_WAIT_MS) throw error;
       lastThrottle = error;
       await sleep(error.retryAfterMs);
     }
@@ -215,13 +294,21 @@ async function jobberGraphql(accessToken: string, query: string) {
   throw lastThrottle ?? new JobberGraphqlError("jobber_graphql_failed");
 }
 
-async function jobberGraphqlOnce(accessToken: string, query: string) {
+async function jobberGraphqlOnce(accessToken: string, query: string, execution?: IntegrationExecution) {
+  await execution?.beforeNetwork();
   const response = await fetch("https://api.getjobber.com/api/graphql", {
     method: "POST",
     headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json", "x-jobber-graphql-version": JOBBER_GRAPHQL_VERSION },
     body: JSON.stringify({ query }),
+    signal: AbortSignal.timeout(30_000),
   });
   if (response.status === 401) throw new JobberUnauthorizedError("jobber_token_expired");
+  if (response.status === 403) throw new JobberGraphqlError("jobber_access_denied");
+  if (response.status === 429) {
+    const header = response.headers.get("retry-after");
+    const retry = header && /^\d+$/.test(header) ? Number(header) * 1000 : header ? Date.parse(header) - Date.now() : 60_000;
+    throw new JobberThrottleError("jobber_rate_limited", Math.max(1000, Math.min(Number.isFinite(retry) ? retry : 60_000, 86_400_000)));
+  }
   const body = await response.text();
   const payload = parseJsonObject(body) as { data?: Record<string, unknown>; errors?: Array<{ extensions?: { code?: string }; message?: string }>; extensions?: { cost?: JobberGraphqlCost } };
   const throttle = jobberThrottleError(payload);
@@ -274,20 +361,20 @@ function jobberGraphqlErrorMessage(status: number, payload: { errors?: Array<{ m
 async function persistJobberSummary(database: typeof db, connectorConfigId: string, workspaceId: string, summary: Awaited<ReturnType<typeof fetchJobberSummary>>) {
   const syncedAt = new Date(summary.fetchedAt);
   const records = objectValue(summary.records);
-  await Promise.all([
-    upsertJobberClients(database, connectorConfigId, workspaceId, arrayValue(records.clients), syncedAt),
-    upsertJobberRequests(database, connectorConfigId, workspaceId, arrayValue(records.requests), syncedAt),
-    upsertJobberJobs(database, connectorConfigId, workspaceId, arrayValue(records.jobs), syncedAt),
-    upsertJobberVisits(database, connectorConfigId, workspaceId, arrayValue(records.visits), syncedAt),
-    upsertJobberInvoices(database, connectorConfigId, workspaceId, arrayValue(records.invoices), syncedAt),
-  ]);
+  await upsertJobberClients(database, connectorConfigId, workspaceId, arrayValue(records.clients), syncedAt);
+  await upsertJobberRequests(database, connectorConfigId, workspaceId, arrayValue(records.requests), syncedAt);
+  await upsertJobberJobs(database, connectorConfigId, workspaceId, arrayValue(records.jobs), syncedAt);
+  await upsertJobberVisits(database, connectorConfigId, workspaceId, arrayValue(records.visits), syncedAt);
+  await upsertJobberInvoices(database, connectorConfigId, workspaceId, arrayValue(records.invoices), syncedAt);
+  await syncJobberServiceHistory(database, workspaceId, connectorConfigId);
   const errors = objectValue(summary.errors);
   const cursors = objectValue(summary.cursors);
-  await Promise.all(Object.entries(summary.sampleCounts).map(([entity]) => database.insert(jobberSyncState).values({ connectorConfigId, entity, lastCursor: stringValue(cursors[entity]) ?? null, lastError: stringValue(errors[entity]), lastSyncedAt: syncedAt, workspaceId }).onConflictDoUpdate({ target: [jobberSyncState.connectorConfigId, jobberSyncState.entity], set: { lastCursor: stringValue(cursors[entity]) ?? null, lastError: stringValue(errors[entity]) ?? null, lastSyncedAt: syncedAt, updatedAt: new Date() } })));
+  for (const entity of Object.keys(summary.sampleCounts)) await database.insert(jobberSyncState).values({ connectorConfigId, entity, lastCursor: stringValue(cursors[entity]) ?? null, lastError: stringValue(errors[entity]), lastSyncedAt: syncedAt, workspaceId }).onConflictDoUpdate({ target: [jobberSyncState.connectorConfigId, jobberSyncState.entity], set: { lastCursor: stringValue(cursors[entity]) ?? null, lastError: stringValue(errors[entity]) ?? null, lastSyncedAt: syncedAt, updatedAt: new Date() } });
 }
 
 function jobberSummaryForConfig(summary: Awaited<ReturnType<typeof fetchJobberSummary>>) {
-  const { records: _records, ...summaryForConfig } = summary;
+  const summaryForConfig = { ...summary };
+  delete (summaryForConfig as Partial<typeof summary>).records;
   return summaryForConfig;
 }
 
@@ -331,7 +418,8 @@ async function upsertJobberJobs(database: typeof db, connectorConfigId: string, 
     const jobberId = stringValue(row.id);
     if (!jobberId) continue;
     const client = objectValue(row.client);
-    const payload = { clientJobberId: stringValue(client.id), clientName: stringValue(client.name), completedAt: dateValue(row.completedAt), connectorConfigId, endAt: dateValue(row.endAt), jobberCreatedAt: dateValue(row.createdAt), jobberId, jobberUpdatedAt: dateValue(row.updatedAt), jobberWebUri: stringValue(row.jobberWebUri), jobNumber: stringValue(row.jobNumber), jobStatus: stringValue(row.jobStatus), jobType: stringValue(row.jobType), rawPayload: row, startAt: dateValue(row.startAt), syncedAt, title: stringValue(row.title), total: textValue(row.total), workspaceId };
+    const total = textValue(row.total);
+    const payload = { clientJobberId: stringValue(client.id), clientName: stringValue(client.name), completedAt: dateValue(row.completedAt), connectorConfigId, currency: moneyCurrency(row.total), endAt: dateValue(row.endAt), jobberCreatedAt: dateValue(row.createdAt), jobberId, jobberUpdatedAt: dateValue(row.updatedAt), jobberWebUri: stringValue(row.jobberWebUri), jobNumber: stringValue(row.jobNumber), jobStatus: stringValue(row.jobStatus), jobType: stringValue(row.jobType), rawPayload: row, startAt: dateValue(row.startAt), syncedAt, title: stringValue(row.title), total, totalAmount: moneyAmount(row.total), workspaceId };
     await database.insert(jobberJobs).values(payload).onConflictDoUpdate({ target: [jobberJobs.connectorConfigId, jobberJobs.jobberId], set: { ...payload, updatedAt: new Date() } });
   }
 }
@@ -395,6 +483,24 @@ function sleep(ms: number) {
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "jobber_sync_failed";
+}
+
+function moneyAmount(value: unknown) {
+  if (typeof value === "number" && Number.isFinite(value)) return value.toFixed(2);
+  if (typeof value === "string") {
+    const parsed = Number(value.replace(/[^0-9.-]/g, ""));
+    return Number.isFinite(parsed) ? parsed.toFixed(2) : undefined;
+  }
+  const money = objectValue(value);
+  return moneyAmount(money.amount ?? money.value);
+}
+
+function moneyCurrency(value: unknown) {
+  return stringValue(objectValue(value).currency) ?? stringValue(objectValue(value).currencyCode);
+}
+
+function jobberAutomationEnabled(config: Record<string, unknown>) {
+  return objectValue(objectValue(config.jobberOps).automation).enabled === true;
 }
 
 async function syncGoogleAds(
@@ -508,6 +614,65 @@ async function syncGoogleAds(
 function googleAdsDatasetKey(configId: string) {
   return `google_ads_${configId}`;
 }
+
+async function syncGoogleLocalServices(
+  database: typeof db,
+  config: Awaited<ReturnType<typeof getConnectorConfig>>,
+  actor: { workspaceId: string; secretsEncryptionKey?: string; googleClientId?: string; googleClientSecret?: string },
+) {
+  const startDate = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const endDate = new Date().toISOString().slice(0, 10);
+  const managerId = String(config.config.managerId ?? "");
+  const customerId = String(config.config.customerId ?? "").replace(/-/g, "");
+  if (!/^\d{6,20}$/.test(customerId)) throw badRequest("google_local_services_customer_required");
+  const fetched: Awaited<ReturnType<typeof fetchGoogleLocalServicesLeads>>["leads"] = [];
+  const tokens = new Set<string>();
+  let pageToken: string | undefined;
+  do {
+    const page = await fetchGoogleLocalServicesLeads(database, {
+    connectorConfigId: config.id,
+    managerId, pageToken,
+    googleClientId: actor.googleClientId, googleClientSecret: actor.googleClientSecret,
+    endDate,
+    pageSize: 100,
+    secretsEncryptionKey: actor.secretsEncryptionKey,
+    startDate,
+    workspaceId: actor.workspaceId,
+    });
+    fetched.push(...page.leads.filter((lead) => lead.accountId === customerId));
+    pageToken = page.nextPageToken;
+    if (pageToken && (tokens.has(pageToken) || tokens.size >= 1000)) throw badRequest("google_local_services_pagination_invalid");
+    if (pageToken) tokens.add(pageToken);
+  } while (pageToken);
+
+  let imported = 0;
+  for (const lead of fetched) {
+    // A booking/charged lead is acquisition, not proof of a closed CRM sale.
+    const status = "arrived";
+    if (!lead.createTime || !Number.isFinite(Date.parse(lead.createTime))) throw badRequest("google_local_services_lead_date_invalid");
+    await upsertAcquisitionLead(database, actor.workspaceId, config.id, {
+      arrivedAt: lead.createTime ? new Date(lead.createTime) : undefined,
+      contactEmail: lead.contactEmail,
+      contactName: lead.contactName,
+      contactPhone: lead.contactPhone,
+      rawPayload: lead as unknown as Record<string, unknown>,
+      source: "google_local_services",
+      sourceEntity: "local_services_lead",
+      sourceId: lead.leadId,
+      status,
+    });
+    imported += 1;
+  }
+
+  await database
+    .update(connectorConfigs)
+    .set({ lastError: null, lastSyncAt: new Date(), status: "connected", updatedAt: new Date() })
+    .where(and(eq(connectorConfigs.id, config.id), eq(connectorConfigs.workspaceId, actor.workspaceId)));
+
+  const reconciliation = await reconcileAcquisitionLeads(database, actor.workspaceId, config.id, Math.max(imported, 500));
+  return { imported, reconciliation, sampleLeads: fetched.slice(0, 5) };
+}
+
 
 async function syncGoogleAnalytics(
   database: typeof db,

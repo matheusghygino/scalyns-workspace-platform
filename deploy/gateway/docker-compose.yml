@@ -1,0 +1,74 @@
+services:
+  gateway_postgres:
+    image: postgres:16-alpine
+    container_name: scalyns_gateway_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: scalyns_gateway
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: scalyns_gateway
+    volumes:
+      - scalyns_gateway_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scalyns_gateway -d scalyns_gateway"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - scalyns_gateway_internal
+
+  scalyns_mcp_gateway:
+    image: matheushygino/scalyns-mcp-gateway:v0.4.2
+    container_name: scalyns_mcp_gateway
+    restart: unless-stopped
+    depends_on:
+      gateway_postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      GATEWAY_PORT: 4020
+      GATEWAY_BIND_HOST: 0.0.0.0
+      GATEWAY_DATABASE_URL: postgresql://scalyns_gateway:${POSTGRES_PASSWORD}@gateway_postgres:5432/scalyns_gateway
+      GATEWAY_RESOURCE_URL: ${GATEWAY_RESOURCE_URL:?GATEWAY_RESOURCE_URL is required}
+      GATEWAY_AUTH_ISSUER: ${GATEWAY_AUTH_ISSUER:?GATEWAY_AUTH_ISSUER is required}
+      GATEWAY_STORAGE_KEY: ${GATEWAY_STORAGE_KEY:?GATEWAY_STORAGE_KEY is required}
+      GATEWAY_CHATGPT_CLIENT_ID: ${GATEWAY_CHATGPT_CLIENT_ID:?GATEWAY_CHATGPT_CLIENT_ID is required}
+      GATEWAY_CHATGPT_CLIENT_NAME: ${GATEWAY_CHATGPT_CLIENT_NAME:-ChatGPT}
+      GATEWAY_CHATGPT_REDIRECT_URIS: ${GATEWAY_CHATGPT_REDIRECT_URIS:?GATEWAY_CHATGPT_REDIRECT_URIS is required}
+      GATEWAY_ALLOWED_SCOPES: '${GATEWAY_ALLOWED_SCOPES:-}'
+      GATEWAY_TENANTS_JSON: '${GATEWAY_TENANTS_JSON:-[]}'
+      GATEWAY_ACCESS_TOKEN_TTL_SECONDS: ${GATEWAY_ACCESS_TOKEN_TTL_SECONDS:-900}
+      GATEWAY_REFRESH_TOKEN_TTL_SECONDS: ${GATEWAY_REFRESH_TOKEN_TTL_SECONDS:-2592000}
+      GATEWAY_REQUEST_TIMEOUT_MS: ${GATEWAY_REQUEST_TIMEOUT_MS:-10000}
+    networks:
+      - edge
+      - scalyns_gateway_internal
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-gateway-mcp.rule=Host(`mcp.scalyns.cloud`)"
+      - "traefik.http.routers.scalyns-gateway-mcp.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-gateway-mcp.tls=true"
+      - "traefik.http.routers.scalyns-gateway-mcp.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-gateway-mcp.priority=100"
+      - "traefik.http.services.scalyns-gateway.loadbalancer.server.port=4020"
+      - "traefik.http.routers.scalyns-gateway-auth.rule=Host(`auth.scalyns.cloud`)"
+      - "traefik.http.routers.scalyns-gateway-auth.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-gateway-auth.tls=true"
+      - "traefik.http.routers.scalyns-gateway-auth.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-gateway-auth.priority=100"
+      - "traefik.http.routers.scalyns-gateway-auth.service=scalyns-gateway"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4020/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  scalyns_gateway_postgres_data:
+
+networks:
+  edge:
+    external: true
+  scalyns_gateway_internal:

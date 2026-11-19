@@ -1,386 +1,185 @@
-import { AppShell } from "@scalyns/ui";
-import { fetchJson } from "@scalyns/sdk";
-import { FormEvent, useEffect, useState } from "react";
+import { assistantRequest, assistantStream, getLocale, getPublicConfig, integrationRequest, loadAccountPreferences, saveAccountPreferences, setLocale, workspaceAdminRequest } from "@scalyns/sdk";
+import { Alert, AppIcon, AppShell, AppearanceFooterControls, AssistantLauncher, Badge, Button, EmptyState, Field, Input, IntegrationHub, LoadingState, Overlay, PageHeader, Select, setTheme, useTheme, WorkspaceAdminPanel } from "@scalyns/ui";
+import { useEffect, useId, useState, useSyncExternalStore, type FormEvent } from "react";
+import { AuthPage } from "./auth-page";
+import { DisplayPreferences } from "./display-preferences";
+import { useWorkspaceSession } from "./use-workspace-session";
+import { workspaceText as text } from "./workspace-copy";
+import { buildProductUrl, canManageWorkspace } from "./workspace-model";
+import { OAuthConsentPage } from "./oauth-consent-page";
+import { AccountConnectionsPage } from "./account-connections-page";
 
-type Page = "auth" | "workspaces" | "debug" | "denied";
+type Page = "apps" | "workspaces" | "integrations" | "connections" | "administration" | "oauth-consent";
+type Dialog = "create" | "rename" | "archive" | null;
 
-const workspaceIdStorageKey = "scalyns_current_workspace_id";
-const crmUrl = import.meta.env.VITE_CRM_URL ?? "http://localhost:3001";
-const erpUrl = import.meta.env.VITE_ERP_URL ?? "http://localhost:3002";
-
-function useWorkspaceId() {
-  const [id, setId] = useState(() => localStorage.getItem(workspaceIdStorageKey) ?? "");
-
-  const update = (newId: string) => {
-    setId(newId);
-    localStorage.setItem(workspaceIdStorageKey, newId);
-  };
-
-  return [id, update] as const;
-}
+function readPage(): Page { const value = new URLSearchParams(window.location.search).get("page"); return value === "workspaces" || value === "integrations" || value === "connections" || value === "administration" || value === "oauth-consent" ? value : "apps"; }
 
 export function App() {
-  const [page, setPage] = useState<Page>("auth");
-  const [workspaceId, setWorkspaceId] = useWorkspaceId();
-  const [user, setUser] = useState<{ email: string; id: string; name: string } | null>(null);
-
-  async function handleLogin(email: string, password: string): Promise<boolean> {
-    const response = await fetchJson("/auth/login", { body: { email, password }, method: "POST" });
-    const payload = await response.json();
-
-    if (response.ok) {
-      setUser(payload.user);
-      if (payload.workspaces?.[0]?.id) {
-        setWorkspaceId(payload.workspaces[0].id);
-      }
-      setPage("workspaces");
-      return true;
-    }
-
-    return false;
-  }
-
-  async function handleRegister(input: { email: string; name: string; password: string; workspaceName: string }): Promise<boolean> {
-    const response = await fetchJson("/auth/register-owner", { body: input, method: "POST" });
-    const payload = await response.json();
-
-    if (response.ok) {
-      setUser(payload.user);
-      if (payload.currentWorkspace?.id) {
-        setWorkspaceId(payload.currentWorkspace.id);
-      }
-      setPage("workspaces");
-      return true;
-    }
-
-    return false;
-  }
-
-  async function handleLogout(): Promise<void> {
-    await fetchJson("/auth/logout", { csrf: true, method: "POST" });
-    setUser(null);
-    setWorkspaceId("");
-    setPage("auth");
-  }
+  useSyncExternalStore(getLocale.subscribe, getLocale, getLocale);
+  useTheme();
+  const state = useWorkspaceSession();
+  const { selectWorkspace } = state;
+  const [page, setPage] = useState<Page>(readPage);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [invitationToken, setInvitationToken] = useState(() => new URLSearchParams(window.location.search).get("invitation"));
+  const session = state.session;
+  const workspace = session?.workspaces.find((entry) => entry.workspace.id === session.workspaceId)?.workspace;
 
   useEffect(() => {
-    fetchJson("/auth/me")
-      .then(async (response) => {
-        if (response.ok) {
-          const payload = (await response.json()) as { user: { email: string; id: string; name: string }; workspaces: Array<{ id: string }> };
+    const onBack = () => {
+      setPage(readPage());
+      const id = new URLSearchParams(window.location.search).get("workspaceId");
+      if (id && session && id !== session.workspaceId) void selectWorkspace(id);
+    };
+    window.addEventListener("popstate", onBack);
+    return () => window.removeEventListener("popstate", onBack);
+  }, [session, selectWorkspace]);
 
-          setUser(payload.user);
-          if (!workspaceId && payload.workspaces?.[0]?.id) {
-            setWorkspaceId(payload.workspaces[0].id);
-          }
-          setPage("workspaces");
-        }
-      })
-      .catch(() => {});
-  }, []);
+  useEffect(() => {
+    if (state.status !== "ready" || !session) return;
+    const controller = new AbortController();
+    void loadAccountPreferences(controller.signal).then((preferences) => {
+      if (controller.signal.aborted) return;
+      if (preferences.theme) setTheme(preferences.theme);
+      if (preferences.locale) setLocale(preferences.locale);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [state.status, session?.workspaceId]);
+
+  function navigate(next: Page) {
+    setPage(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set("page", next);
+    window.history.pushState(null, "", url);
+  }
+
+  function clearInvitation() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("invitation");
+    window.history.replaceState(null, "", url);
+    setInvitationToken(null);
+  }
+
+  function openDialog(next: Dialog) { state.clearError(); setDialog(next); }
+
+  if (invitationToken || state.status === "anonymous") {
+    return <AuthPage error={state.error} invitationToken={invitationToken} onCancelInvitation={clearInvitation} onAuthenticated={async (id) => { clearInvitation(); await state.refresh(id); }} />;
+  }
+
+  if (state.status === "loading" || !session) {
+    return <div className="flex min-h-dvh flex-col items-center justify-center gap-5 bg-surface-canvas p-6 text-text-primary">
+      <div className="text-xs font-semibold uppercase tracking-[0.22em] text-text-muted">Scalyns Workspace</div>
+      {state.status === "error" ? <><h1 className="text-xl font-semibold">{text("session_error_title")}</h1><Alert tone="danger">{text(state.error ?? "server_error")}</Alert><div className="flex gap-2"><Button onClick={() => void state.refresh()} variant="primary">{text("retry")}</Button><Button disabled={state.busy} onClick={() => void state.logout()}>{text("sign_out")}</Button></div></>
+        : <div role="status"><LoadingState label={text("loading")} /></div>}
+      <DisplayPreferences inline />
+    </div>;
+  }
+
+  if (page === "oauth-consent") return <OAuthConsentPage />;
+  const products = session.apps.filter((app) => app.status === "enabled" && (app.appKey === "crm" || app.appKey === "erp") && session.access?.permissions.includes(`app.access.${app.appKey}.workspace`));
+  const createAction = <Button disabled={state.busy} onClick={() => openDialog("create")} variant="primary"><AppIcon name="plus" />{text("create_company")}</Button>;
+  const canReadIntegrations = Boolean(session.access?.isAdmin && session.access.features?.integrationHub && session.access.permissions.includes("integrations.read.workspace"));
+  const canManageIntegrations = Boolean(session.access?.isAdmin && session.access.permissions.includes("integrations.manage.workspace"));
+  const canAdmin = Boolean(session.access?.isAdmin && session.access.permissions.includes("memberships.read.workspace"));
+  const enabledApps = session.apps.filter((app) => app.status === "enabled" && (app.appKey === "crm" || app.appKey === "erp")).map((app) => ({ key: app.appKey as "crm" | "erp", label: app.appKey.toUpperCase() }));
+  const availableApps = session.access?.roleKey === "owner" ? enabledApps : enabledApps.filter((app) => session.access?.appKeys?.includes(app.key));
+  const crmUrl = buildProductUrl({ appKey: "crm", configuredUrl: getPublicConfig("crmUrl", import.meta.env.VITE_CRM_URL), workspaceId: session.workspaceId, origin: window.location.origin, development: import.meta.env.DEV });
 
   return (
-    <AppShell appName="Scalyns Workspace Platform" description="Platform Portal">
-      <nav className="mb-4 flex flex-wrap items-center gap-2 border-b pb-3">
-        {user ? (
-          <>
-            <span className="mr-4 text-sm text-slate-500">{user.name ?? user.email}</span>
-            <button className="rounded border px-3 py-2 text-sm" type="button" onClick={() => setPage("workspaces")}>
-              Workspaces
-            </button>
-            <button className="rounded border px-3 py-2 text-sm" type="button" onClick={() => setPage("debug")}>
-              Debug
-            </button>
-            <button className="ml-auto rounded border px-3 py-2 text-sm text-red-600" type="button" onClick={() => void handleLogout()}>
-              Logout
-            </button>
-          </>
-        ) : (
-          <button className="rounded border px-3 py-2 text-sm" type="button" onClick={() => setPage("auth")}>
-            Login / Register
-          </button>
-        )}
-      </nav>
-
-      {page === "auth" ? <AuthPage onLogin={handleLogin} onRegister={handleRegister} /> : null}
-      {page === "workspaces" ? <WorkspacePage workspaceId={workspaceId} onSwitch={setWorkspaceId} /> : null}
-      {page === "debug" ? <DebugPage workspaceId={workspaceId} /> : null}
-      {page === "denied" ? <AccessDeniedPage /> : null}
+    <AppShell activePage={page} appName="Workspace" assistant={<AssistantLauncher locale={getLocale()} request={assistantRequest} stream={assistantStream} workspaceId={session.workspaceId} workspaceName={workspace?.name} />} description="Scalyns Workspace" groups={[{ id: "workspace", label: text("home"), items: [
+      { page: "apps", label: text("apps"), icon: "apps" }, { page: "workspaces", label: text("companies"), icon: "workspace" },
+      { page: "connections", label: getLocale() === "pt-BR" ? "Conexões da conta" : "Account connections", icon: "connectors" },
+      ...(canAdmin ? [{ page: "administration" as const, label: getLocale() === "pt-BR" ? "Administração" : "Administration", icon: "settings" }] : []),
+      ...(canReadIntegrations ? [{ page: "integrations" as const, label: text("integrations"), icon: "connectors" }] : []),
+    ] }]} labels={{ close: text("close"), collapse: text("collapse"), expand: text("expand"), menu: text("menu"), navigation: text("navigation"), quickNavigation: text("quick_navigation"), skipToContent: text("skip") }}
+      mobilePages={["apps", "workspaces"]} onNavigate={navigate} sidebarStorageKey="scalyns.workspace.sidebar.collapsed" workspaceId={session.workspaceId} workspaceName={workspace?.name} logoSrc="/logo_scalyns.png"
+      footer={(collapsed) => <>
+        {!collapsed ? <div className="mb-3 min-w-0 rounded-lg bg-surface-canvas px-3 py-2"><div className="truncate text-xs font-semibold text-text-primary" title={session.user.name}>{session.user.name}</div><div className="mt-0.5 truncate text-xs text-text-muted" title={session.user.email}>{session.user.email}</div></div> : null}
+        <AppearanceFooterControls compact={collapsed} labels={{ dark: getLocale() === "pt-BR" ? "Tema escuro" : "Dark theme", language: text("language"), light: getLocale() === "pt-BR" ? "Tema claro" : "Light theme", switchToDark: getLocale() === "pt-BR" ? "Mudar para tema escuro" : "Switch to dark theme", switchToLight: getLocale() === "pt-BR" ? "Mudar para tema claro" : "Switch to light theme" }} locale={getLocale()} onLocaleChange={(locale) => { setLocale(locale); void saveAccountPreferences({ locale }).catch(() => {}); }} onThemeChange={(theme) => { void saveAccountPreferences({ theme }).catch(() => {}); }} />
+        <Button className="w-full" disabled={state.busy} onClick={() => void state.logout()} size="sm" title={text("sign_out")}>{text("sign_out")}</Button>
+      </>}
+    >
+      <div className="mx-auto max-w-6xl space-y-5">
+        {page === "administration" ? (canAdmin && session.access ? <div className="space-y-5"><PageHeader description={text("members_and_access_description")} eyebrow="Scalyns Workspace" title={text("administration")} /><WorkspaceAdminPanel actorMembershipId={session.access.membershipId ?? ""} availableApps={availableApps} canManage={canAdmin} isOwner={session.access.roleKey === "owner"} locale={getLocale()} onAccessChanged={() => void state.refresh(session.workspaceId)} request={workspaceAdminRequest} sourceApp="workspace" workspaceId={session.workspaceId} /></div> : <Alert tone="danger">{text("permission_denied")}</Alert>) : page === "connections" ? <AccountConnectionsPage /> : <>
+        <PageHeader actions={page === "integrations" ? undefined : createAction} description={text(page === "integrations" ? "integrations_description" : page === "apps" ? "apps_description" : "companies_description")} eyebrow="Scalyns Workspace" title={text(page === "integrations" ? "integrations" : page === "apps" ? "apps_title" : "companies_title")} />
+        {state.error && !dialog ? <Alert tone="danger">{text(state.error)}</Alert> : null}
+        {state.notice ? <Alert tone="success">{text(state.notice)}</Alert> : null}
+        {session.workspaces.length === 0 ? <EmptyState action={createAction} description={text("no_companies_description")} title={text("no_companies")} /> : <>
+          <section className="flex flex-wrap items-end justify-between gap-4 rounded-panel border border-surface-border bg-surface-panel p-5">
+            <Field className="w-full sm:max-w-sm" label={text("current_company")}>
+              <Select aria-label={text("current_company")} disabled={state.busy} onChange={(event) => void state.selectWorkspace(event.target.value)} value={session.workspaceId}>
+                {!session.workspaceId ? <option value="" disabled>{text("choose_company")}</option> : null}
+                {session.workspaces.map((entry) => <option key={entry.workspace.id} value={entry.workspace.id}>{entry.workspace.name}</option>)}
+              </Select>
+            </Field>
+            {page !== "workspaces" ? <Button disabled={state.busy} onClick={() => navigate("workspaces")} size="sm">{text("manage_companies")}</Button> : <div className="flex flex-wrap gap-2">
+              {canManageWorkspace(session.access, "rename") ? <Button disabled={state.busy} onClick={() => openDialog("rename")} size="sm">{text("rename")}</Button> : null}
+              {canManageWorkspace(session.access, "archive") ? <Button disabled={state.busy} onClick={() => openDialog("archive")} size="sm" variant="dangerSecondary">{text("archive")}</Button> : null}
+            </div>}
+          </section>
+          {page === "workspaces" ? <div className="grid gap-4 md:grid-cols-2">
+            {session.workspaces.map((entry) => {
+              const selected = entry.workspace.id === session.workspaceId;
+              return <section className={`flex min-w-0 flex-col rounded-panel border bg-surface-panel p-5 ${selected ? "border-brand" : "border-surface-border"}`} key={entry.workspace.id}>
+                <div className="flex items-start justify-between gap-3"><span className="rounded-xl bg-surface-canvas p-3 text-text-muted"><AppIcon className="h-5 w-5" name="workspace" /></span>{selected ? <Badge tone="info">{text("active")}</Badge> : null}</div>
+                <h2 className="mt-4 break-words text-lg font-semibold tracking-tight">{entry.workspace.name}</h2>
+                <p className="mt-1 break-all text-xs text-text-muted" title={text("workspace_slug")}>{entry.workspace.slug}</p>
+                <Button className="mt-5 w-full" disabled={state.busy || selected} onClick={() => void state.selectWorkspace(entry.workspace.id)} size="sm" variant={selected ? "secondary" : "primary"}>{selected ? <AppIcon name="check" /> : null}{text(selected ? "active" : "select")}</Button>
+              </section>;
+            })}
+          </div> : state.busy ? <div role="status"><LoadingState label={text("switching")} /></div>
+            : !session.workspaceId ? <EmptyState action={<Button onClick={() => navigate("workspaces")}>{text("choose_company")}</Button>} description={text("select_first_description")} title={text("select_first")} />
+              : session.appsError ? <Alert tone="danger" title={text("apps_error")}><p>{text(session.appsError)}</p><Button className="mt-3" onClick={() => void state.retryApps()} size="sm">{text("retry")}</Button></Alert>
+                : page === "integrations" ? canReadIntegrations ? <IntegrationHub key={session.workspaceId} workspaceId={session.workspaceId} locale={getLocale()} canManage={canManageIntegrations} request={integrationRequest} crmUrl={crmUrl} /> : <Alert tone="danger">{text("permission_denied")}</Alert>
+                : products.length === 0 ? <EmptyState description={text("no_apps_description")} title={text("no_apps")} />
+                  : <>
+                    <div className="grid gap-4 md:grid-cols-2">
+                      {products.map((app) => {
+                        const key = app.appKey as "crm" | "erp";
+                        const url = buildProductUrl({ appKey: key, configuredUrl: key === "crm" ? getPublicConfig("crmUrl", import.meta.env.VITE_CRM_URL) : getPublicConfig("erpUrl", import.meta.env.VITE_ERP_URL), workspaceId: session.workspaceId, origin: window.location.origin, development: import.meta.env.DEV });
+                        return <section className="flex min-w-0 flex-col rounded-panel border border-surface-border bg-surface-panel p-5 sm:p-6" key={app.id}>
+                          <div className="flex items-start justify-between gap-3"><span className="rounded-xl bg-surface-canvas p-3 text-text-primary"><AppIcon className="h-6 w-6" name={key === "crm" ? "pipeline" : "erp"} /></span><Badge tone="success">{text("enabled")}</Badge></div>
+                          <h2 className="mt-5 text-xl font-semibold tracking-tight">Scalyns {key.toUpperCase()}</h2>
+                          <p className="mt-2 flex-1 text-sm leading-6 text-text-muted">{text(key === "crm" ? "crm_description" : "erp_description")}</p>
+                          {url ? <a aria-label={`${text("open")} Scalyns ${key.toUpperCase()} — ${text("new_tab")}`} className="mt-6 inline-flex items-center justify-center gap-2 rounded-lg border border-transparent bg-action px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-action-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus" href={url} rel="noopener noreferrer" target="_blank">{text("open")}<AppIcon name="external" /></a>
+                            : <Alert className="mt-5" title={text("app_url_missing")} tone="warning">{text("app_url_help")}</Alert>}
+                        </section>;
+                      })}
+                    </div>
+                    <p className="flex items-center gap-2 text-xs leading-5 text-text-muted"><AppIcon name="workspace" />{text("company_context")}</p>
+                  </>}
+        </>}
+        </>}
+      </div>
+      <WorkspaceDialog busy={state.busy} companyName={workspace?.name ?? ""} error={state.error} mode={dialog} onClose={() => setDialog(null)} onSubmit={async (name) => {
+        const ok = dialog === "create" ? await state.createWorkspace(name) : dialog === "rename" ? await state.renameWorkspace(name) : await state.archiveWorkspace();
+        if (ok) setDialog(null);
+      }} />
     </AppShell>
   );
 }
 
-function AuthPage(props: { onLogin: (email: string, password: string) => Promise<boolean>; onRegister: (input: { email: string; name: string; password: string; workspaceName: string }) => Promise<boolean> }) {
-  const [mode, setMode] = useState<"login" | "register">("login");
-  const [message, setMessage] = useState("");
+function WorkspaceDialog({ busy, companyName, error, mode, onClose, onSubmit }: {
+  busy: boolean; companyName: string; error: Parameters<typeof text>[0] | null; mode: Dialog; onClose: () => void; onSubmit: (name: string) => Promise<void>;
+}) {
+  const formId = useId();
+  const [name, setName] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  useEffect(() => { setName(mode === "rename" ? companyName : ""); setInvalid(false); }, [mode, companyName]);
+  const archive = mode === "archive";
+  const title = archive ? "archive_title" : mode === "rename" ? "rename_title" : "create_title";
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setMessage("");
-    const form = new FormData(event.currentTarget);
-    const email = String(form.get("email") ?? "");
-    const password = String(form.get("password") ?? "");
-
-    if (mode === "login") {
-      const ok = await props.onLogin(email, password);
-
-      setMessage(ok ? "" : "Invalid credentials");
-    } else {
-      const ok = await props.onRegister({
-        email,
-        name: String(form.get("name") ?? ""),
-        password,
-        workspaceName: String(form.get("workspaceName") ?? ""),
-      });
-
-      setMessage(ok ? "" : "Could not register owner");
-    }
+    if (busy) return;
+    if (!archive && !name.trim()) { setInvalid(true); return; }
+    void onSubmit(name.trim());
   }
 
-  return (
-    <section className="mx-auto max-w-md rounded-panel border border-surface-border bg-surface-panel p-6 shadow-sm">
-      <h2 className="text-xl font-semibold">{mode === "login" ? "Login" : "Register Owner"}</h2>
-      <div className="mt-2 flex gap-2 text-sm">
-        <button className={`rounded px-3 py-1 ${mode === "login" ? "bg-slate-900 text-white" : "border"}`} type="button" onClick={() => setMode("login")}>
-          Login
-        </button>
-        <button className={`rounded px-3 py-1 ${mode === "register" ? "bg-slate-900 text-white" : "border"}`} type="button" onClick={() => setMode("register")}>
-          Register
-        </button>
-      </div>
-      <form className="mt-4 grid gap-3" onSubmit={handleSubmit}>
-        {mode === "register" ? <input className="rounded border px-3 py-2" name="name" placeholder="Full name" required /> : null}
-        <input className="rounded border px-3 py-2" name="email" placeholder="Email" required type="email" />
-        <input className="rounded border px-3 py-2" name="password" placeholder="Password" required type="password" />
-        {mode === "register" ? <input className="rounded border px-3 py-2" name="workspaceName" placeholder="Workspace name" required /> : null}
-        <button className="rounded bg-slate-900 px-4 py-2 text-sm text-white" type="submit">
-          {mode === "login" ? "Login" : "Create workspace"}
-        </button>
-      </form>
-      {message ? <p className="mt-4 text-sm text-red-600">{message}</p> : null}
-    </section>
-  );
-}
-
-function WorkspacePage(props: { workspaceId: string; onSwitch: (id: string) => void }) {
-  const [workspaces, setWorkspaces] = useState<Array<{ workspace: { id: string; name: string; slug: string } }>>([]);
-  const [apps, setApps] = useState<Array<{ appKey: string; id: string; status: string }>>([]);
-  const [message, setMessage] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState("");
-
-  async function loadWorkspaces() {
-    const response = await fetchJson("/workspaces");
-    const payload = await response.json();
-
-    if (response.ok) {
-      setWorkspaces(payload.workspaces ?? []);
-      setMessage("");
-
-      if (payload.workspaces?.length === 0) {
-        setMessage("No workspaces found");
-      }
-    } else {
-      setMessage(JSON.stringify(payload, null, 2));
-    }
-  }
-
-  async function loadApps(workspaceId: string) {
-    const response = await fetchJson(`/workspaces/${workspaceId}/apps`);
-    const payload = await response.json();
-    setApps(response.ok ? payload.apps ?? [] : []);
-  }
-
-  async function handleCreate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const response = await fetchJson("/workspaces", { body: { name: form.get("name") }, csrf: true, method: "POST" });
-    const payload = await response.json();
-
-    if (response.ok) {
-      props.onSwitch(payload.workspace.id);
-      setMessage("Workspace created");
-      await loadWorkspaces();
-      await loadApps(payload.workspace.id);
-    } else {
-      setMessage(JSON.stringify(payload, null, 2));
-    }
-  }
-
-  async function handleSwitch(workspaceId: string) {
-    const response = await fetchJson("/workspaces/switch", { body: { workspaceId }, csrf: true, method: "POST", workspaceId });
-
-    if (response.ok) {
-      props.onSwitch(workspaceId);
-      setMessage(`Switched to workspace ${workspaceId}`);
-      await loadApps(workspaceId);
-    } else {
-      const payload = await response.json();
-      setMessage(JSON.stringify(payload, null, 2));
-    }
-  }
-
-  async function handleUpdate(id: string) {
-    if (!editName.trim()) return;
-    const response = await fetchJson(`/workspaces/${id}`, { body: { name: editName }, csrf: true, method: "PATCH", workspaceId: id });
-    const payload = await response.json();
-    if (!response.ok) { setMessage(JSON.stringify(payload, null, 2)); return; }
-    setEditingId(null);
-    setEditName("");
-    setMessage("Workspace updated");
-    await loadWorkspaces();
-  }
-
-  async function handleDelete(id: string) {
-    if (!confirm("Delete this workspace? This action cannot be undone.")) return;
-    const response = await fetchJson(`/workspaces/${id}`, { csrf: true, method: "DELETE", workspaceId: id });
-    if (!response.ok) { setMessage(JSON.stringify(await response.json(), null, 2)); return; }
-    const wasActive = id === props.workspaceId;
-    await loadWorkspaces();
-    if (wasActive) {
-      const remaining = workspaces.filter((w) => w.workspace.id !== id);
-      const nextId = remaining[0]?.workspace.id ?? "";
-      if (nextId) {
-        await handleSwitch(nextId);
-      } else {
-        props.onSwitch("");
-        setApps([]);
-      }
-    }
-    setMessage("Workspace deleted");
-  }
-
-  function startEdit(id: string, name: string) {
-    setEditingId(id);
-    setEditName(name);
-  }
-
-  useEffect(() => {
-    void loadWorkspaces();
-  }, []);
-
-  useEffect(() => {
-    if (props.workspaceId) {
-      void loadApps(props.workspaceId);
-    }
-  }, [props.workspaceId]);
-
-  return (
-    <section className="rounded-panel border border-surface-border bg-surface-panel p-6 shadow-sm">
-      <div className="flex items-center justify-between">
-        <h2 className="text-xl font-semibold">Workspaces</h2>
-        {props.workspaceId ? <span className="text-xs text-slate-500">Current: {props.workspaceId.slice(0, 8)}...</span> : null}
-      </div>
-
-      <form className="mt-4 flex max-w-md gap-2" onSubmit={handleCreate}>
-        <input className="min-w-0 flex-1 rounded border px-3 py-2" name="name" placeholder="New workspace name" required />
-        <button className="rounded bg-slate-900 px-4 py-2 text-sm text-white" type="submit">
-          Create
-        </button>
-      </form>
-
-      {message ? <pre className="mt-4 overflow-auto rounded bg-slate-100 p-3 text-xs">{message}</pre> : null}
-
-      {workspaces.length > 0 ? (
-        <div className="mt-4 space-y-2">
-          {workspaces.map((item) => (
-            <div
-              className={`rounded border p-3 text-sm ${item.workspace.id === props.workspaceId ? "border-blue-400 bg-blue-50" : ""}`}
-              key={item.workspace.id}
-            >
-              {editingId === item.workspace.id ? (
-                <div className="flex items-center gap-2">
-                  <input
-                    className="min-w-0 flex-1 rounded border px-2 py-1"
-                    value={editName}
-                    onChange={(e) => setEditName(e.currentTarget.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter") void handleUpdate(item.workspace.id); if (e.key === "Escape") setEditingId(null); }}
-                    autoFocus
-                  />
-                  <button className="rounded bg-blue-600 px-2 py-1 text-xs text-white" type="button" onClick={() => void handleUpdate(item.workspace.id)}>Save</button>
-                  <button className="rounded border px-2 py-1 text-xs" type="button" onClick={() => setEditingId(null)}>Cancel</button>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between">
-                  <div
-                    className="flex-1 cursor-pointer"
-                    onClick={() => { if (item.workspace.id !== props.workspaceId) void handleSwitch(item.workspace.id); }}
-                  >
-                    <strong>{item.workspace.name}</strong>
-                    <span className="ml-2 text-slate-500">({item.workspace.slug})</span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {item.workspace.id === props.workspaceId ? <span className="text-xs text-blue-600">Active</span> : null}
-                    <button className="ml-2 rounded border px-2 py-1 text-xs text-slate-600 hover:bg-slate-100" type="button" onClick={() => startEdit(item.workspace.id, item.workspace.name)}>Edit</button>
-                    <button className="rounded border px-2 py-1 text-xs text-red-600 hover:bg-red-50" type="button" onClick={() => void handleDelete(item.workspace.id)}>Delete</button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="mt-6 rounded border border-blue-200 bg-blue-50 p-4">
-        <h3 className="font-semibold text-blue-900">App Launcher</h3>
-        {!props.workspaceId ? (
-          <p className="mt-2 text-xs text-blue-600">Select or create a workspace first.</p>
-        ) : apps.length === 0 ? (
-          <p className="mt-1 text-sm text-slate-600">No apps enabled for this workspace.</p>
-        ) : (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {apps.map((app) => (
-              <a
-                className="inline-block rounded bg-blue-600 px-4 py-2 text-sm text-white"
-                href={app.appKey === "crm" ? `${crmUrl}?workspaceId=${props.workspaceId}` : app.appKey === "erp" ? `${erpUrl}?workspaceId=${props.workspaceId}` : "#"}
-                key={app.id}
-                rel="noreferrer"
-                target="_blank"
-              >
-                {app.appKey === "crm" ? "CRM" : app.appKey === "erp" ? "ERP" : app.appKey}
-              </a>
-            ))}
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
-function DebugPage(props: { workspaceId: string }) {
-  const [data, setData] = useState("Loading...");
-
-  async function loadDebug() {
-    setData("Loading...");
-    const response = await fetchJson("/auth/debug", { workspaceId: props.workspaceId });
-    const payload = await response.json();
-
-    setData(JSON.stringify(payload, null, 2));
-  }
-
-  useEffect(() => {
-    void loadDebug();
-  }, [props.workspaceId]);
-
-  return (
-    <section className="rounded-panel border border-surface-border bg-surface-panel p-6 shadow-sm">
-      <div className="flex items-center justify-between">
-        <h2 className="text-xl font-semibold">Debug — Session & Auth Context</h2>
-        <button className="rounded border px-3 py-1 text-sm" type="button" onClick={() => void loadDebug()}>
-          Refresh
-        </button>
-      </div>
-      {props.workspaceId ? <p className="mt-2 text-xs text-slate-500">x-workspace-id: {props.workspaceId}</p> : <p className="mt-2 text-xs text-amber-600">No workspace selected — set a workspace first.</p>}
-      <pre className="mt-4 max-h-[500px] overflow-auto rounded bg-slate-100 p-4 text-xs">{data}</pre>
-    </section>
-  );
-}
-
-function AccessDeniedPage() {
-  return (
-    <section className="rounded-panel border border-red-200 bg-red-50 p-6 shadow-sm">
-      <h2 className="text-xl font-semibold text-red-900">Access denied</h2>
-      <p className="mt-2 text-sm text-red-700">You do not have permission to access this workspace resource.</p>
-    </section>
-  );
+  return <Overlay closeLabel={text("close")} description={text(archive ? "archive_description" : mode === "rename" ? "rename_description" : "create_description")} footer={<div className="flex flex-wrap justify-end gap-2"><Button disabled={busy} onClick={onClose}>{text("cancel")}</Button><Button disabled={busy || !archive && !name.trim()} form={formId} type="submit" variant={archive ? "danger" : "primary"}>{text(busy ? "working" : archive ? "archive" : mode === "rename" ? "save" : "create")}</Button></div>} onClose={() => { if (!busy) onClose(); }} open={mode !== null} size="sm" title={text(title)}>
+    <form className="space-y-4" id={formId} onSubmit={submit}>
+      {archive ? <p className="break-words rounded-lg bg-surface-canvas p-4 font-semibold">{companyName}</p> : <Field label={text("company_name")}><Input aria-invalid={invalid || undefined} autoComplete="organization" disabled={busy} onChange={(event) => { setName(event.target.value); setInvalid(false); }} required value={name} /></Field>}
+      {error || invalid ? <Alert tone="danger">{text(error ?? "validation_error")}</Alert> : null}
+    </form>
+  </Overlay>;
 }

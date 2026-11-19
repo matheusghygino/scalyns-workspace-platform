@@ -1,4 +1,13 @@
 import { z } from "zod";
+import { calculateDocumentTotals, centsToMoney, FinancialError, MAX_LINE_QUANTITY, moneyToCents } from "@scalyns/erp-domain";
+
+// Validate decimal input before coercion: null/booleans/sub-cent values are not money.
+const financialNumber = z.union([z.number().finite(), z.string().trim().min(1)]).superRefine((value, context) => {
+  try { moneyToCents(value); }
+  catch (error) { context.addIssue({ code: "custom", message: error instanceof FinancialError ? error.code : "invalid_amount" }); }
+}).transform((value) => Number(centsToMoney(moneyToCents(value))));
+const positiveMoney = financialNumber.refine((value) => value > 0, "amount_must_be_positive");
+const financialCurrency = z.string().trim().length(3).regex(/^[A-Za-z]{3}$/).transform((value) => value.toUpperCase());
 
 const customerStatuses = ["active", "inactive", "archived"] as const;
 const customerTypes = ["person", "company"] as const;
@@ -23,6 +32,7 @@ export function sanitizeSku(value: string): string {
 
 const customerBaseSchema = z.object({
   displayName: z.string().min(1, "display_name_required"),
+  sector: z.string().trim().min(1).optional().or(z.literal("")),
   customerType: z.enum(customerTypes).default("company"),
   status: z.enum(customerStatuses).default("active"),
   crmOrganizationId: z.string().uuid().optional().or(z.literal("")),
@@ -53,6 +63,7 @@ export const listCustomersQuerySchema = z.object({
 
 const vendorBaseSchema = z.object({
   displayName: z.string().min(1, "display_name_required"),
+  sector: z.string().trim().min(1).optional().or(z.literal("")),
   vendorType: z.enum(vendorTypes).default("company"),
   status: z.enum(vendorStatuses).default("active"),
   crmOrganizationId: z.string().uuid().optional().or(z.literal("")),
@@ -88,11 +99,11 @@ const itemBaseSchema = z.object({
   description: z.string().optional().or(z.literal("")),
   category: z.string().optional().or(z.literal("")),
   unit: z.string().min(1).default("each"),
-  salesPrice: z.coerce.number().min(0).optional().or(z.literal("")),
-  costPrice: z.coerce.number().min(0).optional().or(z.literal("")),
+  salesPrice: z.union([z.literal(""), financialNumber]).optional(),
+  costPrice: z.union([z.literal(""), financialNumber]).optional(),
   currency: z.string().min(3).default("BRL"),
   trackInventory: z.boolean().default(false),
-  reorderPoint: z.coerce.number().int().min(0).optional().or(z.literal("")),
+  reorderPoint: z.union([z.literal(""), z.coerce.number().finite().int().min(0)]).optional(),
   barcode: z.string().optional().or(z.literal("")),
   customFields: z.record(z.unknown()).default({}),
 });
@@ -142,23 +153,26 @@ export const listInventoryQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).default(25),
 });
 
-const quoteStatuses = ["draft", "sent", "accepted", "rejected", "expired", "canceled"] as const;
+const quoteStatuses = ["draft", "sent", "accepted", "converted", "rejected", "expired", "canceled"] as const;
 
 export const quoteLineItemSchema = z.object({
   itemId: z.string().uuid().optional().or(z.literal("")),
   lineType: z.enum(["product", "service", "custom"]).default("product"),
-  name: z.string().min(1, "name_required"),
+  name: z.string().trim().min(1, "name_required"),
   description: z.string().optional().or(z.literal("")),
-  quantity: z.coerce.number().int().positive().default(1),
-  unitPrice: z.coerce.number().min(0).default(0),
-  discountAmount: z.coerce.number().min(0).default(0),
-  discountPercent: z.coerce.number().min(0).max(100).default(0),
-  sortOrder: z.coerce.number().int().min(0).default(0),
+  quantity: z.coerce.number().finite().int().positive().max(MAX_LINE_QUANTITY).default(1),
+  unitPrice: financialNumber.default(0),
+  discountAmount: financialNumber.default(0),
+  discountPercent: financialNumber.refine((value) => value <= 100, "invalid_discount").default(0),
+  sortOrder: z.coerce.number().int().min(0).max(MAX_LINE_QUANTITY).optional(),
+}).superRefine((line, context) => {
+  try { calculateDocumentTotals([line]); }
+  catch (error) { if (error instanceof FinancialError) context.addIssue({ code: "custom", message: error.code }); else throw error; }
 });
 
 export const createQuoteSchema = z.object({
   customerId: z.string().uuid(),
-  currency: z.string().min(3).default("BRL"),
+  currency: financialCurrency.default("BRL"),
   notes: z.string().optional().or(z.literal("")),
   terms: z.string().optional().or(z.literal("")),
   lines: z.array(quoteLineItemSchema).min(1, "at_least_one_line"),
@@ -166,7 +180,7 @@ export const createQuoteSchema = z.object({
 
 export const updateQuoteSchema = z.object({
   customerId: z.string().uuid().optional(),
-  currency: z.string().min(3).optional(),
+  currency: financialCurrency.optional(),
   notes: z.string().optional().or(z.literal("")),
   terms: z.string().optional().or(z.literal("")),
   lines: z.array(quoteLineItemSchema).min(1).optional(),
@@ -189,7 +203,7 @@ const orderStatuses = ["draft", "confirmed", "in_progress", "fulfilled", "partia
 export const createOrderSchema = z.object({
   customerId: z.string().uuid(),
   quoteId: z.string().uuid().optional().or(z.literal("")),
-  currency: z.string().min(3).default("BRL"),
+  currency: financialCurrency.default("BRL"),
   notes: z.string().optional().or(z.literal("")),
   terms: z.string().optional().or(z.literal("")),
   lines: z.array(quoteLineItemSchema).min(1, "at_least_one_line"),
@@ -214,7 +228,7 @@ const invoiceStatuses = ["draft", "issued", "partially_paid", "paid", "overdue",
 export const createInvoiceSchema = z.object({
   customerId: z.string().uuid(),
   orderId: z.string().uuid().optional().or(z.literal("")),
-  currency: z.string().min(3).default("BRL"),
+  currency: financialCurrency.default("BRL"),
   dueDate: z.string().optional().or(z.literal("")),
   notes: z.string().optional().or(z.literal("")),
   terms: z.string().optional().or(z.literal("")),
@@ -236,7 +250,7 @@ export const listInvoicesQuerySchema = z.object({
 });
 
 export const recordPaymentSchema = z.object({
-  amount: z.coerce.number().positive("amount_must_be_positive"),
+  amount: positiveMoney,
   method: z.enum(["cash", "bank_transfer", "credit_card", "debit_card", "check", "pix", "other"]).default("bank_transfer"),
   reference: z.string().optional().or(z.literal("")),
   notes: z.string().optional().or(z.literal("")),
@@ -291,11 +305,11 @@ const expenseBaseSchema = z.object({
   description: z.string().min(1, "description_required"),
   vendorId: z.string().uuid().optional().or(z.literal("")),
   categoryId: z.string().uuid().optional().or(z.literal("")),
-  amount: z.coerce.number().positive("amount_must_be_positive"),
-  currency: z.string().min(3).max(3).transform((v) => v.toUpperCase()).default("BRL"),
+  amount: positiveMoney,
+  currency: financialCurrency.default("BRL"),
   issueDate: z.string().optional().or(z.literal("")),
   dueDate: z.string().optional().or(z.literal("")),
-  paymentMethod: z.enum(["cash", "bank_transfer", "credit_card", "debit_card", "check", "pix", "other"]).optional(),
+  paymentMethod: z.enum(["cash", "bank_transfer", "credit_card", "debit_card", "check", "pix", "other"]).optional().or(z.literal("")),
   referenceNumber: z.string().optional().or(z.literal("")),
   notes: z.string().optional().or(z.literal("")),
 });
@@ -314,7 +328,7 @@ export const listExpensesQuerySchema = z.object({
 });
 
 export const payExpenseSchema = z.object({
-  amount: z.coerce.number().positive("amount_must_be_positive"),
+  amount: positiveMoney,
   paymentMethod: z.enum(["cash", "bank_transfer", "credit_card", "debit_card", "check", "pix", "other"]).default("bank_transfer"),
   referenceNumber: z.string().optional().or(z.literal("")),
   paidAt: z.string().optional().or(z.literal("")),

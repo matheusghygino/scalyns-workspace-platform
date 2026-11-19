@@ -1,5 +1,6 @@
 import { fetchJson, t } from "@scalyns/sdk";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { erpText as copy } from "../erp-text";
 
 interface ErpSettingsRecord {
   id: string;
@@ -23,6 +24,18 @@ interface ErpSettingsRecord {
   allowNegativeStock: boolean;
   automaticStockMovement: string;
 }
+type FieldEntity = "customer" | "vendor";
+interface FieldRecord {
+  id: string;
+  key: string;
+  label: string;
+  dataType: string;
+  description?: string | null;
+  isRequired?: boolean;
+  isSystem?: boolean;
+  options?: unknown;
+}
+const fieldTypes = ["text", "textarea", "number", "currency", "boolean", "date", "datetime", "select", "multi_select", "email", "phone", "url"];
 
 export function SettingsPage(props: { workspaceId: string }) {
   const [settings, setSettings] = useState<ErpSettingsRecord | null>(null);
@@ -143,16 +156,114 @@ export function SettingsPage(props: { workspaceId: string }) {
           <button className="rounded-xl bg-slate-900 px-5 py-2 text-sm font-medium text-white disabled:opacity-50" disabled={saving} type="submit">{saving ? t("common.saving") : t("common.save")}</button>
         </div>
       </form>
+      <FieldsSettings workspaceId={props.workspaceId} />
     </div>
   );
+}
+
+function FieldsSettings({ workspaceId }: { workspaceId: string }) {
+  const [entity, setEntity] = useState<FieldEntity>("customer");
+  const [fields, setFields] = useState<FieldRecord[]>([]);
+  const [editing, setEditing] = useState<FieldRecord | null>(null);
+  const [dataType, setDataType] = useState("text");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  const needsOptions = dataType === "select" || dataType === "multi_select";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true); setError(""); setFields([]); setEditing(null); setDataType("text");
+    void (async () => {
+      try {
+        const response = await fetchJson(`/fields?entity=${entity}`, { signal: controller.signal, workspaceId });
+        const payload = await response.json().catch(() => ({})) as { fields?: FieldRecord[]; message?: string };
+        if (!response.ok) throw new Error(payload.message ?? copy("Failed to load fields", "Falha ao carregar campos"));
+        if (!controller.signal.aborted) setFields(payload.fields ?? []);
+      } catch (caught) {
+        if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : copy("Failed to load fields", "Falha ao carregar campos"));
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [entity, workspaceId]);
+
+  function resetEditor() { setEditing(null); setDataType("text"); }
+  function edit(field: FieldRecord) { setEditing(field); setDataType(field.dataType); setError(""); setSuccess(""); }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const options = text(form, "options").split(/[\n,]/).map((option) => option.trim()).filter(Boolean);
+    const payload = {
+      dataType,
+      description: text(form, "description"),
+      isRequired: form.get("isRequired") === "on",
+      label: text(form, "label"),
+      options: needsOptions ? options : [],
+      ...(!editing ? { entityType: entity, key: text(form, "key") } : {}),
+    };
+    setSaving(true); setError(""); setSuccess("");
+    try {
+      const response = await fetchJson(editing ? `/fields/${encodeURIComponent(editing.id)}` : "/fields", { body: payload, csrf: true, method: editing ? "PATCH" : "POST", workspaceId });
+      const result = await response.json().catch(() => ({})) as { message?: string };
+      if (!response.ok) throw new Error(result.message ?? copy("Failed to save field", "Falha ao salvar campo"));
+      setSuccess(editing ? copy("Field updated.", "Campo atualizado.") : copy("Field created.", "Campo criado."));
+      resetEditor();
+      const refreshed = await fetchJson(`/fields?entity=${entity}`, { workspaceId });
+      const refreshedPayload = await refreshed.json().catch(() => ({})) as { fields?: FieldRecord[] };
+      if (refreshed.ok) setFields(refreshedPayload.fields ?? []);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : copy("Failed to save field", "Falha ao salvar campo"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function remove(field: FieldRecord) {
+    if (saving || !window.confirm(copy(`Delete the field "${field.label}"? Existing values will not be removed.`, `Excluir o campo "${field.label}"? Os valores existentes nao serao removidos.`))) return;
+    setSaving(true); setError(""); setSuccess("");
+    try {
+      const response = await fetchJson(`/fields/${encodeURIComponent(field.id)}`, { csrf: true, method: "DELETE", workspaceId });
+      const result = await response.json().catch(() => ({})) as { message?: string };
+      if (!response.ok) throw new Error(result.message ?? copy("Failed to delete field", "Falha ao excluir campo"));
+      setFields((current) => current.filter((item) => item.id !== field.id));
+      if (editing?.id === field.id) resetEditor();
+      setSuccess(copy("Field deleted.", "Campo excluido."));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : copy("Failed to delete field", "Falha ao excluir campo"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section className="rounded-panel border border-surface-border bg-white p-5 shadow-sm"><div className="mb-5"><h3 className="text-lg font-semibold text-slate-950">{copy("Fields", "Campos")}</h3><p className="mt-1 text-sm text-slate-500">{copy("Configure custom fields for customers and vendors.", "Configure campos personalizados para clientes e fornecedores.")}</p></div>
+    {error ? <Banner message={error} variant="error" onClose={() => setError("")} /> : null}
+    {success ? <Banner message={success} variant="success" onClose={() => setSuccess("")} /> : null}
+    <label className="block max-w-xs text-sm"><span className="font-medium text-slate-700">{copy("Entity", "Entidade")}</span><select className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2 text-sm" disabled={saving} onChange={(event) => setEntity(event.target.value as FieldEntity)} value={entity}><option value="customer">{t("erp.customers")}</option><option value="vendor">{t("erp.vendors")}</option></select></label>
+    <div className="mt-5 grid gap-5 xl:grid-cols-2">
+      <div className="rounded-lg border border-surface-border p-4"><h4 className="font-semibold text-slate-950">{editing ? copy("Edit custom field", "Editar campo personalizado") : copy("Create custom field", "Criar campo personalizado")}</h4><form className="mt-4 space-y-3" key={editing?.id ?? "new"} onSubmit={submit}><fieldset disabled={saving}>
+        <TextField defaultValue={editing?.label ?? ""} label={copy("Label", "Rotulo")} name="label" required />
+        {!editing ? <div className="mt-3"><TextField defaultValue="" label={copy("Key", "Chave")} name="key" pattern="[a-z][a-z0-9_]*" required /></div> : <p className="mt-3 text-xs text-slate-500">{copy("Key", "Chave")}: {editing.key}</p>}
+        <label className="mt-3 block text-sm"><span className="font-medium text-slate-700">{t("common.type")}</span><select className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2 text-sm" onChange={(event) => setDataType(event.target.value)} value={dataType}>{fieldTypes.map((type) => <option key={type} value={type}>{type}</option>)}</select></label>
+        {needsOptions ? <label className="mt-3 block text-sm"><span className="font-medium text-slate-700">{copy("Options (one per line)", "Opcoes (uma por linha)")}</span><textarea className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2 text-sm" defaultValue={Array.isArray(editing?.options) ? editing.options.map(String).join("\n") : ""} name="options" required rows={3} /></label> : null}
+        <div className="mt-3"><TextField defaultValue={editing?.description ?? ""} label={t("common.description")} name="description" /></div>
+        <label className="mt-3 flex items-center gap-2 text-sm"><input defaultChecked={editing?.isRequired} name="isRequired" type="checkbox" />{t("common.required")}</label>
+        <div className="mt-4 flex gap-2"><button className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50" disabled={saving} type="submit">{saving ? t("common.saving") : editing ? t("common.save") : t("common.create")}</button>{editing ? <button className="rounded-xl border border-surface-border px-4 py-2 text-sm font-medium" onClick={resetEditor} type="button">{t("common.cancel")}</button> : null}</div>
+      </fieldset></form></div>
+      <div className="rounded-lg border border-surface-border p-4"><h4 className="font-semibold text-slate-950">{copy("Configured fields", "Campos configurados")}</h4>{loading ? <p className="mt-4 text-sm text-slate-500">{t("common.loading")}</p> : fields.length === 0 ? <p className="mt-4 text-sm text-slate-500">{copy("No fields for this entity.", "Nenhum campo para esta entidade.")}</p> : <div className="mt-4 space-y-2">{fields.map((field) => <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-surface-border p-3" key={field.id}><div><p className="font-medium text-slate-950">{field.label}</p><p className="break-all text-xs text-slate-500">{field.key} / {field.dataType}{field.isRequired ? ` / ${copy("required", "obrigatorio")}` : ""}</p></div>{field.isSystem ? <span className="text-xs text-slate-500">{copy("System", "Sistema")}</span> : <div className="flex gap-2"><button className="text-sm font-medium text-slate-700" disabled={saving} onClick={() => edit(field)} type="button">{t("common.edit")}</button><button className="text-sm font-medium text-red-700" disabled={saving} onClick={() => void remove(field)} type="button">{t("common.delete")}</button></div>}</div>)}</div>}</div>
+    </div>
+  </section>;
 }
 
 function Section(props: { children: ReactNode; description: string; title: string }) {
   return <section className="rounded-panel border border-surface-border bg-white p-5 shadow-sm"><div className="mb-5"><h3 className="text-lg font-semibold text-slate-950">{props.title}</h3><p className="mt-1 text-sm text-slate-500">{props.description}</p></div><div className="grid gap-4 sm:grid-cols-2">{props.children}</div></section>;
 }
 
-function TextField(props: { defaultValue: number | string | null; label: string; maxLength?: number; min?: number; name: string; type?: string }) {
-  return <label className="block text-sm"><span className="font-medium text-slate-700">{props.label}</span><input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2 text-sm" defaultValue={props.defaultValue ?? ""} maxLength={props.maxLength} min={props.min} name={props.name} type={props.type ?? "text"} /></label>;
+function TextField(props: { defaultValue: number | string | null; label: string; maxLength?: number; min?: number; name: string; pattern?: string; required?: boolean; type?: string }) {
+  return <label className="block text-sm"><span className="font-medium text-slate-700">{props.label}</span><input className="mt-1 w-full rounded-lg border border-surface-border px-3 py-2 text-sm" defaultValue={props.defaultValue ?? ""} maxLength={props.maxLength} min={props.min} name={props.name} pattern={props.pattern} required={props.required} type={props.type ?? "text"} /></label>;
 }
 
 function Banner(props: { message: string; onClose: () => void; variant: "error" | "success" }) {

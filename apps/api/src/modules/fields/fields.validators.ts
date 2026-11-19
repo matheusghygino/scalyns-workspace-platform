@@ -2,7 +2,8 @@ import { z } from "zod";
 
 export const fieldDataTypes = ["text", "textarea", "number", "currency", "boolean", "date", "datetime", "select", "multi_select", "email", "phone", "url"] as const;
 
-export const fieldEntitySchema = z.enum(["contact", "organization", "lead"]);
+export const fieldEntitySchema = z.enum(["contact", "organization", "lead", "customer", "vendor"]);
+export type FieldEntityType = z.infer<typeof fieldEntitySchema>;
 
 export const createFieldSchema = z.object({
   entityType: fieldEntitySchema,

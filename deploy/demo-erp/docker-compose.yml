@@ -1,0 +1,122 @@
+services:
+  scalyns_postgres:
+    image: postgres:16-alpine
+    container_name: scalyns_postgres_erp_demo
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: scalyns
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: scalyns_workspace_platform
+    volumes:
+      - scalyns_postgres_erp_demo_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scalyns -d scalyns_workspace_platform"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - scalyns_internal
+
+  scalyns_api:
+    image: ${SCALYNS_API_IMAGE:-matheushygino/scalyns-api:v1.9.0}
+    container_name: scalyns_api_erp_demo
+    restart: unless-stopped
+    depends_on:
+      scalyns_postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgresql://scalyns:${POSTGRES_PASSWORD}@scalyns_postgres:5432/scalyns_workspace_platform
+      COOKIE_SECURE: "true"
+      COOKIE_DOMAIN: ""
+      SESSION_COOKIE_NAME: scalyns.erp-demo.sid
+      SESSION_TTL_DAYS: 1
+      CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required}
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?SECRETS_ENCRYPTION_KEY is required}
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      TRUSTED_ORIGINS: https://erp-demo.scalyns.cloud,https://scalyns.com,https://www.scalyns.com
+      PUBLIC_APP_URL: https://erp-demo.scalyns.cloud
+      DEMO_MODE: "true"
+      DEMO_APP: erp
+      DEMO_SESSION_MINUTES: ${DEMO_SESSION_MINUTES:-60}
+      DEMO_TOKEN_MINUTES: ${DEMO_TOKEN_MINUTES:-15}
+      DEMO_MAX_ACTIVE: ${DEMO_MAX_ACTIVE:-20}
+      DEMO_FALLBACK_URL: ${DEMO_FALLBACK_URL:-https://scalyns.com/erp#contato}
+      TURNSTILE_SECRET: ${TURNSTILE_SECRET:?TURNSTILE_SECRET is required}
+      MAX_JSON_BODY_BYTES: 1000000
+      AUTH_RATE_LIMIT_MAX: 20
+      AUTH_RATE_LIMIT_WINDOW_MS: 900000
+      PRIVATE_FILE_DIR: /app/uploads/crm-private
+    command: sh -c "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    networks:
+      - edge
+      - scalyns_internal
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-api-erp-demo.rule=Host(`erp-demo.scalyns.cloud`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.scalyns-api-erp-demo.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-api-erp-demo.tls=true"
+      - "traefik.http.routers.scalyns-api-erp-demo.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-api-erp-demo.priority=100"
+      - "traefik.http.routers.scalyns-api-erp-demo.middlewares=scalyns-api-strip-erp-demo"
+      - "traefik.http.routers.scalyns-api-erp-demo.service=scalyns-api-erp-demo"
+      - "traefik.http.middlewares.scalyns-api-strip-erp-demo.stripprefix.prefixes=/api"
+      - "traefik.http.services.scalyns-api-erp-demo.loadbalancer.server.port=4000"
+
+  scalyns_worker:
+    image: ${SCALYNS_API_IMAGE:-matheushygino/scalyns-api:v1.9.0}
+    container_name: scalyns_worker_erp_demo
+    restart: unless-stopped
+    depends_on:
+      scalyns_api:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DEMO_MODE: "true"
+      WORKER_NAME: scalyns-worker-erp-demo
+      INTERNAL_API_URL: http://scalyns_api:4000
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-120000}
+      WORKER_REQUEST_TIMEOUT_MS: 600000
+    command: pnpm --filter @scalyns/worker start
+    networks:
+      - scalyns_internal
+
+  scalyns_erp_web:
+    image: ${SCALYNS_ERP_WEB_IMAGE:-matheushygino/scalyns-erp-web:v1.9.0}
+    container_name: scalyns_erp_web_demo
+    restart: unless-stopped
+    depends_on:
+      scalyns_api:
+        condition: service_healthy
+    environment:
+      SCALYNS_API_URL: /api
+      SCALYNS_PLATFORM_URL: ""
+    networks:
+      - edge
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-erp-demo.rule=Host(`erp-demo.scalyns.cloud`)"
+      - "traefik.http.routers.scalyns-erp-demo.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-erp-demo.tls=true"
+      - "traefik.http.routers.scalyns-erp-demo.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-erp-demo.priority=10"
+      - "traefik.http.services.scalyns-erp-demo.loadbalancer.server.port=80"
+
+volumes:
+  scalyns_postgres_erp_demo_data:
+
+networks:
+  edge:
+    external: true
+  scalyns_internal:
+    internal: true

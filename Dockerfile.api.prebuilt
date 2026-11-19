@@ -1,0 +1,13 @@
+FROM matheushygino/scalyns-api:v0.3.0
+
+COPY apps/api/dist /app/apps/api/dist
+COPY packages/db/dist /app/packages/db/dist
+COPY packages/db/src /app/packages/db/src
+COPY packages/db/migrations /app/packages/db/migrations
+COPY packages/db/tsconfig.json /app/packages/db/tsconfig.json
+COPY packages/db/drizzle.config.ts /app/packages/db/drizzle.config.ts
+COPY packages/config-typescript /app/packages/config-typescript
+COPY packages/erp-domain/package.json /app/packages/erp-domain/package.json
+COPY packages/erp-domain/dist /app/packages/erp-domain/dist
+RUN mkdir -p /app/apps/api/node_modules/@scalyns \
+    && ln -sfn /app/packages/erp-domain /app/apps/api/node_modules/@scalyns/erp-domain

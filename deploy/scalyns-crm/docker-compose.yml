@@ -1,0 +1,173 @@
+# Scalyns CRM â€” API + worker + PostgreSQL + CRM web.
+# Uso: docker compose --env-file .env up -d
+# NÃ£o use `docker compose pull` se as tags ainda nÃ£o estiverem publicadas no registry.
+
+name: scalyns-crm
+
+services:
+  scalyns_postgres:
+    image: postgres:16-alpine
+    container_name: scalyns_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: scalyns
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: scalyns_workspace_platform
+    volumes:
+      - scalyns_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scalyns -d scalyns_workspace_platform"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - scalyns_internal
+
+  scalyns_api:
+    image: matheushygino/scalyns-api:v1.13.0-rc.30
+    container_name: scalyns_api
+    restart: unless-stopped
+    depends_on:
+      scalyns_postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgresql://scalyns:${POSTGRES_PASSWORD}@scalyns_postgres:5432/scalyns_workspace_platform
+
+      SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-7}
+      COOKIE_SECURE: "true"
+      CSRF_SECRET: ${CSRF_SECRET:?CSRF_SECRET is required}
+      SECRETS_ENCRYPTION_KEY: ${SECRETS_ENCRYPTION_KEY:?SECRETS_ENCRYPTION_KEY is required}
+
+      TRUSTED_ORIGINS: ${CRM_PUBLIC_URL:?CRM_PUBLIC_URL is required}
+      PUBLIC_APP_URL: ${CRM_PUBLIC_URL}
+      CRM_PUBLIC_URL: ${CRM_PUBLIC_URL}
+      WORKSPACE_PUBLIC_URL: ${WORKSPACE_PUBLIC_URL:-}
+
+      PLATFORM_EMAIL_FROM: ${PLATFORM_EMAIL_FROM:-support@scalyns.cloud}
+      PLATFORM_EMAIL_FROM_NAME: ${PLATFORM_EMAIL_FROM_NAME:-Scalyns Support}
+      PLATFORM_EMAIL_REPLY_TO: ${PLATFORM_EMAIL_REPLY_TO:-support@scalyns.cloud}
+      PLATFORM_SMTP_HOST: ${PLATFORM_SMTP_HOST:?PLATFORM_SMTP_HOST is required}
+      PLATFORM_SMTP_PORT: ${PLATFORM_SMTP_PORT:-465}
+      PLATFORM_SMTP_SECURE: ${PLATFORM_SMTP_SECURE:-true}
+      PLATFORM_SMTP_USERNAME: ${PLATFORM_SMTP_USERNAME:?PLATFORM_SMTP_USERNAME is required}
+      PLATFORM_SMTP_PASSWORD: ${PLATFORM_SMTP_PASSWORD:?PLATFORM_SMTP_PASSWORD is required}
+
+      MAX_JSON_BODY_BYTES: ${MAX_JSON_BODY_BYTES:-1000000}
+      AUTH_RATE_LIMIT_MAX: ${AUTH_RATE_LIMIT_MAX:-20}
+      AUTH_RATE_LIMIT_WINDOW_MS: ${AUTH_RATE_LIMIT_WINDOW_MS:-900000}
+
+      # Worker/API interno. ObrigatÃ³rio para o runtime de integraÃ§Ãµes e IA.
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      INTEGRATION_HUB_ENABLED: ${INTEGRATION_HUB_ENABLED:-true}
+      INTEGRATION_RUNTIME_ENABLED: ${INTEGRATION_RUNTIME_ENABLED:-true}
+      JOBBER_SYNC_INTERVAL_MINUTES: ${JOBBER_SYNC_INTERVAL_MINUTES:-15}
+      JOBBER_SYNC_BATCH_SIZE: ${JOBBER_SYNC_BATCH_SIZE:-3}
+
+      # Armazenamento local persistente (anexos do CRM e assets de e-mail).
+      EMAIL_ASSET_DIR: /app/uploads/email-assets
+      PRIVATE_FILE_DIR: /app/uploads/crm-private
+      PRIVATE_FILE_MAX_BYTES: ${PRIVATE_FILE_MAX_BYTES:-26214400}
+      PRIVATE_FILE_WORKSPACE_QUOTA_BYTES: ${PRIVATE_FILE_WORKSPACE_QUOTA_BYTES:-1073741824}
+
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
+      GOOGLE_ADS_DEVELOPER_TOKEN: ${GOOGLE_ADS_DEVELOPER_TOKEN:-}
+      GOOGLE_CALENDAR_CLIENT_ID: ${GOOGLE_CALENDAR_CLIENT_ID:-}
+      GOOGLE_CALENDAR_CLIENT_SECRET: ${GOOGLE_CALENDAR_CLIENT_SECRET:-}
+      GOOGLE_CALENDAR_REDIRECT_URI: ${GOOGLE_CALENDAR_REDIRECT_URI:-}
+      GOOGLE_CALENDAR_WEBHOOK_URL: ${GOOGLE_CALENDAR_WEBHOOK_URL:-}
+      GOOGLE_CALENDAR_POLL_MINUTES: ${GOOGLE_CALENDAR_POLL_MINUTES:-5}
+
+      META_APP_ID: ${META_APP_ID:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      META_REDIRECT_URI: ${META_REDIRECT_URI:-}
+
+      SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:-}
+      SLACK_CLIENT_SECRET: ${SLACK_CLIENT_SECRET:-}
+      SLACK_REDIRECT_URI: ${SLACK_REDIRECT_URI:-}
+      SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
+
+      JOBBER_CLIENT_ID: ${JOBBER_CLIENT_ID:-}
+      JOBBER_CLIENT_SECRET: ${JOBBER_CLIENT_SECRET:-}
+      JOBBER_REDIRECT_URI: ${JOBBER_REDIRECT_URI:-}
+    command: >
+      sh -c "
+      pnpm --filter @scalyns/db db:migrate &&
+      pnpm --filter @scalyns/db db:seed &&
+      pnpm --filter @scalyns/api start
+      "
+    volumes:
+      - scalyns_crm_files:/app/uploads/crm-private
+      - scalyns_email_assets:/app/uploads/email-assets
+    networks:
+      - edge
+      - scalyns_internal
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-api-com.rule=Host(`crm.scalyns.com`) && PathPrefix(`/api`) && !PathPrefix(`/api/internal`)"
+      - "traefik.http.routers.scalyns-api-com.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-api-com.tls=true"
+      - "traefik.http.routers.scalyns-api-com.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-api-com.priority=100"
+      - "traefik.http.routers.scalyns-api-com.middlewares=scalyns-api-com-strip"
+      - "traefik.http.routers.scalyns-api-com.service=scalyns-api-com"
+      - "traefik.http.middlewares.scalyns-api-com-strip.stripprefix.prefixes=/api"
+      - "traefik.http.services.scalyns-api-com.loadbalancer.server.port=4000"
+
+  # Sem este serviÃ§o, jobs de Jobber e anÃ¡lises de IA ficam pendentes para sempre.
+  scalyns_worker:
+    image: matheushygino/scalyns-api:v1.13.0-rc.30
+    container_name: scalyns_worker
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api
+    environment:
+      NODE_ENV: production
+      WORKER_NAME: ${WORKER_NAME:-scalyns-worker}
+      INTERNAL_API_URL: http://scalyns_api:4000
+      INTERNAL_JOB_TOKEN: ${INTERNAL_JOB_TOKEN:?INTERNAL_JOB_TOKEN is required}
+      WORKER_POLL_INTERVAL_MS: ${WORKER_POLL_INTERVAL_MS:-300000}
+      WORKER_REQUEST_TIMEOUT_MS: ${WORKER_REQUEST_TIMEOUT_MS:-600000}
+      INTEGRATION_POLL_INTERVAL_MS: ${INTEGRATION_POLL_INTERVAL_MS:-15000}
+    command: pnpm --filter @scalyns/worker start
+    networks:
+      - scalyns_internal
+
+  scalyns_crm_web:
+    image: matheushygino/scalyns-crm-web:v1.13.0-rc.30
+    container_name: scalyns_crm_web
+    restart: unless-stopped
+    depends_on:
+      - scalyns_api
+    environment:
+      # Caminho relativo: o navegador chama o mesmo host e o Traefik encaminha /api.
+      SCALYNS_API_URL: ${SCALYNS_API_URL:-/api}
+    networks:
+      - edge
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=edge"
+      - "traefik.http.routers.scalyns-crm-com.rule=Host(`crm.scalyns.com`)"
+      - "traefik.http.routers.scalyns-crm-com.entrypoints=websecure"
+      - "traefik.http.routers.scalyns-crm-com.tls=true"
+      - "traefik.http.routers.scalyns-crm-com.tls.certresolver=mytlschallenge"
+      - "traefik.http.routers.scalyns-crm-com.priority=10"
+      - "traefik.http.routers.scalyns-crm-com.service=scalyns-crm-com"
+      - "traefik.http.services.scalyns-crm-com.loadbalancer.server.port=80"
+
+volumes:
+  scalyns_postgres_data:
+  scalyns_crm_files:
+  scalyns_email_assets:
+
+networks:
+  edge:
+    external: true
+  scalyns_internal:
+    internal: true
+
+

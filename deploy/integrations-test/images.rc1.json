@@ -1,0 +1,17 @@
+{
+  "verifiedOn": "2026-10-28",
+  "platform": "linux/amd64",
+  "sourceState": "working-tree",
+  "baseRevision": "2889abddb0869815b5b2ea338e77772a01418f6e",
+  "minimumMigration": "0046_integration_runtime",
+  "images": [
+    { "component": "crm", "tag": "matheushygino/scalyns-crm-web:v1.10.0-rc.1", "id": "sha256:9a730c6053e7f2aad8b8a5e0a8b1b30e5a5987ad60e9746b9e06396139622056" },
+    { "component": "api-worker", "tag": "matheushygino/scalyns-api:v1.10.0-rc.1", "id": "sha256:dad2267d52473e316aa05b6a18ad382a222b104d444311ad415d4850cc7f5db6" },
+    { "component": "workspace", "tag": "matheushygino/scalyns-platform-web:v1.8.0-rc.1", "id": "sha256:e7141ee3c2bed51809cba6d5cf9cf507de7d323f46ee806d4cee8e21dd0f3eef" }
+  ],
+  "archive": {
+    "filename": "scalyns-integration-hub-v1.10.0-rc.1.tar",
+    "sha256": "86f7a3e73cf2197b753d6452abcf2f38ecb60b5b64ab23920206ba0d94ed2848"
+  },
+  "verification": "Fresh disposable PostgreSQL, migration/seed, API/session/CSRF/encryption/runtime, nginx public config, actual CRM/Workspace images in browser and native worker startup. No real provider credentials."
+}

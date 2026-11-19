@@ -3,6 +3,9 @@ import { oauthTokens } from "@scalyns/db";
 import { and, desc, eq } from "drizzle-orm";
 
 import { badRequest } from "../../../shared/http/errors.js";
+import { assertIntegrationUse } from "../../integrations/integration.policy.js";
+import { readIntegrationToken } from "../../integrations/integration.credentials.js";
+import { encryptSecret } from "../../../shared/crypto/secrets.js";
 
 interface GoogleAdsFetchInput {
   connectorConfigId: string;
@@ -14,6 +17,7 @@ interface GoogleAdsFetchInput {
   startDate: string;
   endDate: string;
   developerToken?: string;
+  secretsEncryptionKey?: string;
 }
 
 interface GoogleAdsFetchResult {
@@ -22,7 +26,26 @@ interface GoogleAdsFetchResult {
   total: number;
 }
 
+const resultCache = new Map<string, { until: number; result: Promise<GoogleAdsFetchResult> }>();
 export async function fetchGoogleAdsData(database: typeof db, input: GoogleAdsFetchInput): Promise<GoogleAdsFetchResult> {
+  const connection = await assertIntegrationUse(database, input.workspaceId, input.connectorConfigId, "ads.read");
+  const key = JSON.stringify([input.workspaceId, input.connectorConfigId, connection.version, input.customerId, input.managerId, [...input.dimensions].sort(), input.startDate, input.endDate]);
+  const cached = resultCache.get(key);
+  let result: Promise<GoogleAdsFetchResult>;
+  if (cached && cached.until > Date.now()) result = cached.result;
+  else {
+    for (const [entry, value] of resultCache) if (value.until <= Date.now()) resultCache.delete(entry);
+    if (resultCache.size >= 100) resultCache.delete(resultCache.keys().next().value!);
+    result = fetchGoogleAdsDataUncached(database, input);
+    resultCache.set(key, { until: Date.now() + 60_000, result });
+    void result.catch(() => { if (resultCache.get(key)?.result === result) resultCache.delete(key); });
+  }
+  const data = await result;
+  return { ...data, rows: data.rows.map((row) => ({ ...row, value: row[input.metric] })) };
+}
+
+async function fetchGoogleAdsDataUncached(database: typeof db, input: GoogleAdsFetchInput): Promise<GoogleAdsFetchResult> {
+  await assertIntegrationUse(database, input.workspaceId, input.connectorConfigId, "ads.read");
   const developerToken = input.developerToken ?? process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
   if (!developerToken) throw badRequest("google_ads_developer_token_missing");
 
@@ -47,7 +70,7 @@ export async function fetchGoogleAdsData(database: typeof db, input: GoogleAdsFe
   const query = buildGoogleAdsQuery(input);
 
   const result = await requestGoogleAds({
-    accessToken: token[0].accessToken,
+    accessToken: readIntegrationToken(token[0].accessToken, input.secretsEncryptionKey),
     customerId,
     developerToken,
     managerId,
@@ -55,12 +78,13 @@ export async function fetchGoogleAdsData(database: typeof db, input: GoogleAdsFe
   });
 
   if (result.status === 401 && token[0].refreshToken) {
-    const refreshed = await refreshGoogleToken(token[0].refreshToken);
+    const refreshed = await refreshGoogleToken(readIntegrationToken(token[0].refreshToken, input.secretsEncryptionKey));
     if (refreshed.accessToken) {
       await database
         .update(oauthTokens)
-        .set({ accessToken: refreshed.accessToken, expiresAt: refreshed.expiresAt ? new Date(refreshed.expiresAt) : undefined, updatedAt: new Date() })
+        .set({ accessToken: encryptSecret(refreshed.accessToken, input.secretsEncryptionKey)!, expiresAt: refreshed.expiresAt ? new Date(refreshed.expiresAt) : undefined, updatedAt: new Date() })
         .where(eq(oauthTokens.id, token[0].id));
+      await assertIntegrationUse(database, input.workspaceId, input.connectorConfigId, "ads.read");
       const retry = await requestGoogleAds({
         accessToken: refreshed.accessToken,
         customerId,
@@ -85,18 +109,18 @@ async function requestGoogleAds(input: { accessToken: string; customerId: string
   };
   if (input.managerId) headers["login-customer-id"] = input.managerId;
 
-  return fetch(`https://googleads.googleapis.com/v19/customers/${input.customerId}/googleAds:searchStream`, {
+  return fetch(`https://googleads.googleapis.com/v26/customers/${input.customerId}/googleAds:searchStream`, {
     method: "POST",
     headers,
     body: JSON.stringify({ query: input.query }),
+    signal: AbortSignal.timeout(30_000), redirect: "error",
   });
 }
 
 function buildGoogleAdsQuery(input: GoogleAdsFetchInput) {
-  const metric = GOOGLE_ADS_METRICS_MAP[input.metric];
   const dimensionFields = fieldsForDimensions(input.dimensions);
-  const fields = Array.from(new Set([...dimensionFields, metric.apiField]));
-  return `select ${fields.join(", ")} from campaign where segments.date between '${input.startDate}' and '${input.endDate}' order by segments.date desc limit 1000`;
+  const fields = Array.from(new Set([...dimensionFields, "customer.currency_code", "segments.date", "campaign.id", "campaign.name", ...Object.values(GOOGLE_ADS_METRICS_MAP).map((metric) => metric.apiField)]));
+  return `select ${fields.join(", ")} from campaign where segments.date between '${input.startDate}' and '${input.endDate}' order by segments.date desc`;
 }
 
 function fieldsForDimensions(dimensions: string[]) {
@@ -117,7 +141,7 @@ function parseGoogleAdsResponse(data: unknown, input: GoogleAdsFetchInput): Goog
   for (const chunk of chunks as Array<{ results?: Array<Record<string, unknown>> }>) {
     for (const item of chunk.results ?? []) {
       const row = parseGoogleAdsRow(item, input.metric, metric.apiField);
-      rows.push({ ...row, value: normalizeMetricValue(row[input.metric], input.metric) });
+      rows.push({ ...row, value: row[input.metric] });
     }
   }
 
@@ -138,18 +162,21 @@ function parseGoogleAdsRow(item: Record<string, unknown>, metric: keyof typeof G
   const metrics = item.metrics as Record<string, unknown> | undefined;
   const row: Record<string, unknown> = {
     campaign: campaign?.name ?? "Campaign",
+    campaignId: campaign?.id,
+    currency: (item.customer as Record<string, unknown> | undefined)?.currencyCode ?? null,
     date: segments?.date,
     device: segments?.device,
     label: segments?.date ?? campaign?.name ?? segments?.device ?? "Google Ads",
   };
   const metricKey = apiField.split(".")[1] ?? apiField;
   row[metric] = metrics?.[jsonMetricProperty(metricKey)] ?? 0;
+  for (const [key, definition] of Object.entries(GOOGLE_ADS_METRICS_MAP)) row[key] = normalizeMetricValue(metrics?.[jsonMetricProperty(definition.apiField.split(".")[1]!)], key as keyof typeof GOOGLE_ADS_METRICS_MAP);
   return row;
 }
 
 function normalizeMetricValue(value: unknown, metric: keyof typeof GOOGLE_ADS_METRICS_MAP) {
   const numberValue = Number(value ?? 0);
-  if (metric === "cost") return numberValue / 1_000_000;
+  if (metric === "cost" || metric === "averageCpc") return numberValue / 1_000_000;
   return numberValue;
 }
 
