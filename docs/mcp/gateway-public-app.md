@@ -6,8 +6,8 @@ Users find **Scalyns** in ChatGPT, install it, sign in to their Scalyns workspac
 
 ## Status
 
-- Gateway `matheushygino/scalyns-mcp-gateway:v0.2.0` adds the central direct executor and is deployed privately.
-- Direct tenants use API `matheushygino/scalyns-api:v1.14.0-rc.4` or later; no tenant MCP service is required.
+- The current gateway adds the central direct executor and multi-client OAuth support and is deployed privately.
+- Direct tenants use an API version with the executor client and the current tool catalog; no tenant MCP service is required.
 - Public app is not published yet.
 - One production ChatGPT connection has been validated for the Scalyns tenant.
 - Initial policy: Workspace/CRM read-only.
@@ -29,6 +29,15 @@ CIMD: not implemented
 ```
 
 The public client values are stored in the gateway `.env`, not in each tenant.
+
+## Other pre-registered hosts
+
+The same endpoint can serve additional MCP hosts with their own pre-registered
+OAuth client. n8n is configured through `GATEWAY_CLIENTS_JSON` with a
+confidential client (`client_secret_basic` or `client_secret_post`) and the exact
+n8n callback. DCR/CIMD remain disabled, so n8n must keep **Register Client
+Automatically** off and use **Grant Type PKCE**. See
+[n8n connector](n8n-connector.md).
 
 ## Required scopes for v1
 

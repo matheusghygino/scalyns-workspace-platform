@@ -26,7 +26,7 @@ export type ClaimedIntegrationJob = {
   connectionVersion: number;
 };
 export const integrationLeaseMs = 120_000;
-const entities = ["clients", "requests", "jobs", "visits", "invoices"];
+const entities = ["clients", "requests", "quotes", "jobs", "visits", "invoices"];
 
 async function databaseTime(database: typeof db): Promise<Date> {
   const result = (await database.execute(
@@ -186,6 +186,69 @@ export async function enqueueIntegrationSync(
       metadata: { jobId: job.id, coalesced: Boolean(active), trigger: input.trigger },
     });
     return { job, coalesced: Boolean(active) };
+  });
+}
+
+/** Webhooks are only a wake-up signal. The worker always fetches the provider's full
+ * state through the normal sync path, preserving the same cursor and retry semantics. */
+export async function enqueueIntegrationWebhookSync(
+  database: typeof db,
+  input: { connectionId: string; deliveryId: string; provider: "quo" | "jobber" },
+) {
+  return database.transaction(async (tx) => {
+    const runtime = tx as unknown as typeof db;
+    const [connection] = await tx.select().from(connectorConfigs).where(and(
+      eq(connectorConfigs.id, input.connectionId),
+      eq(connectorConfigs.connectorKey, input.provider),
+      eq(connectorConfigs.enabled, true),
+      eq(connectorConfigs.status, "connected"),
+      isNull(connectorConfigs.pausedAt),
+      isNull(connectorConfigs.disconnectedAt),
+    )).limit(1).for("update");
+    if (!connection) throw notFound("connector_config_not_found");
+    const dedupeKey = `webhook:${input.deliveryId}`;
+    const [receipt] = await tx.select({ jobId: integrationEvents.jobId }).from(integrationEvents).where(and(
+      eq(integrationEvents.connectorConfigId, connection.id),
+      eq(integrationEvents.workspaceId, connection.workspaceId),
+      eq(integrationEvents.dedupeKey, dedupeKey),
+    )).limit(1);
+    if (receipt) {
+      const [job] = await tx.select().from(integrationJobs).where(eq(integrationJobs.id, receipt.jobId)).limit(1);
+      return { job: job!, duplicate: true, coalesced: true };
+    }
+    const [active] = await tx.select().from(integrationJobs).where(and(
+      eq(integrationJobs.connectorConfigId, connection.id),
+      eq(integrationJobs.kind, `${input.provider}.sync`),
+      inArray(integrationJobs.state, ["pending", "retry", "running"]),
+    )).limit(1);
+    const job = active ?? (await tx.insert(integrationJobs).values({
+      workspaceId: connection.workspaceId,
+      connectorConfigId: connection.id,
+      kind: `${input.provider}.sync`,
+      requestKey: dedupeKey,
+      trigger: "webhook",
+      connectionVersion: connection.version,
+    }).returning())[0]!;
+    await tx.insert(integrationEvents).values({
+      workspaceId: connection.workspaceId,
+      connectorConfigId: connection.id,
+      jobId: job.id,
+      provider: input.provider,
+      type: "integration.sync.requested",
+      source: "webhook",
+      resourceId: job.id,
+      correlationId: job.correlationId,
+      dedupeKey,
+      payload: { trigger: "webhook", deliveryId: input.deliveryId, coalesced: Boolean(active) },
+    }).onConflictDoNothing();
+    await createAuditLog(runtime, {
+      action: active ? "integration.webhook_coalesced" : "integration.webhook_queued",
+      workspaceId: connection.workspaceId,
+      resourceType: "integration",
+      resourceId: connection.id,
+      metadata: { deliveryId: input.deliveryId, jobId: job.id, provider: input.provider },
+    });
+    return { job, duplicate: false, coalesced: Boolean(active) };
   });
 }
 

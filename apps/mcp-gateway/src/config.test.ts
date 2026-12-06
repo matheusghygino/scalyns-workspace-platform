@@ -18,16 +18,48 @@ test("gateway config admits the public read-only app and one tenant", () => {
   assert.equal(config.chatgptClientId, "scalyns-chatgpt-private");
   assert.deepEqual(config.chatgptRedirectUris, ["https://chatgpt.com/connector_platform_oauth_redirect"]);
   assert.deepEqual(config.allowedScopes, readScopes);
+  assert.deepEqual(config.clients.map((client) => client.clientId), ["scalyns-chatgpt-private"]);
   assert.equal(config.tenants[0]!.code, "jsm");
   assert.equal(config.tenants[0]!.clientSecret, "synthetic-tenant-client-secret-32-chars");
+});
+
+test("gateway config admits a confidential n8n client beside ChatGPT", () => {
+  const n8n = {
+    client_id: "n8n-workflows",
+    client_name: "n8n Workflows",
+    redirect_uris: ["https://n8n.scalyns.com/rest/oauth2-credential/callback"],
+    token_endpoint_auth_method: "client_secret_basic",
+    client_secret: "synthetic-n8n-client-secret-32-characters",
+  };
+  const config = loadGatewayConfig({ ...baseEnv, GATEWAY_CLIENTS_JSON: JSON.stringify([n8n]) });
+  assert.deepEqual(config.clients.map((client) => client.clientId), ["scalyns-chatgpt-private", "n8n-workflows"]);
+  assert.deepEqual(config.clients[1], {
+    clientId: "n8n-workflows",
+    clientName: "n8n Workflows",
+    redirectUris: ["https://n8n.scalyns.com/rest/oauth2-credential/callback"],
+    tokenEndpointAuthMethod: "client_secret_basic",
+    clientSecret: "synthetic-n8n-client-secret-32-characters",
+  });
 });
 
 test("gateway config rejects insecure or malformed tenant and client settings", () => {
   assert.throws(() => loadGatewayConfig({ ...baseEnv, GATEWAY_AUTH_ISSUER: "https://auth.scalyns.cloud" }));
   assert.throws(() => loadGatewayConfig({ ...baseEnv, GATEWAY_CHATGPT_REDIRECT_URIS: "" }));
   assert.throws(() => loadGatewayConfig({ ...baseEnv, GATEWAY_TENANTS_JSON: JSON.stringify([{ code: "JSM", display_name: "JSM", mcp_url: "https://mcp.jsm.example/mcp", issuer: "https://crm.jsm.example/oauth", client_id: "gateway-jsm", client_secret: "synthetic-tenant-client-secret-32-chars" }]) }));
-  assert.throws(() => loadGatewayConfig({ ...baseEnv, GATEWAY_ALLOWED_SCOPES: "crm.leads.write" }));
-  assert.throws(() => loadGatewayConfig({ ...baseEnv, GATEWAY_TENANTS_JSON: JSON.stringify([{ code: "jsm", display_name: "JSM", mcp_url: "https://mcp.jsm.example/mcp", issuer: "https://crm.jsm.example/oauth", client_id: "gateway-jsm", client_secret: "synthetic-tenant-client-secret-32-chars", allowed_scopes: ["crm.leads.write"] }]) }));
+  assert.throws(() => loadGatewayConfig({ ...baseEnv, GATEWAY_ALLOWED_SCOPES: "crm.unknown.read" }));
+  assert.throws(() => loadGatewayConfig({ ...baseEnv, GATEWAY_TENANTS_JSON: JSON.stringify([{ code: "jsm", display_name: "JSM", mcp_url: "https://mcp.jsm.example/mcp", issuer: "https://crm.jsm.example/oauth", client_id: "gateway-jsm", client_secret: "synthetic-tenant-client-secret-32-chars", allowed_scopes: ["crm.unknown.read"] }]) }));
+  assert.throws(() => loadGatewayConfig({ ...baseEnv, GATEWAY_CLIENTS_JSON: JSON.stringify([{ client_id: "n8n-workflows", client_name: "n8n", redirect_uris: ["https://n8n.scalyns.com/rest/oauth2-credential/callback"], token_endpoint_auth_method: "client_secret_basic" }]) }));
+  assert.throws(() => loadGatewayConfig({ ...baseEnv, GATEWAY_CLIENTS_JSON: JSON.stringify([{ client_id: "n8n-public", client_name: "n8n", redirect_uris: ["https://n8n.scalyns.com/callback"], client_secret: "synthetic-public-client-secret-32-characters" }]) }));
+  assert.throws(() => loadGatewayConfig({ ...baseEnv, GATEWAY_CLIENTS_JSON: JSON.stringify([{ client_id: "scalyns-chatgpt-private", client_name: "Duplicate", redirect_uris: ["https://n8n.scalyns.com/rest/oauth2-credential/callback"] }]) }));
+  assert.throws(() => loadGatewayConfig({ ...baseEnv, GATEWAY_CLIENTS_JSON: JSON.stringify([{ client_id: "n8n-workflows", client_name: "n8n", redirect_uris: ["http://n8n.scalyns.com/callback"] }]) }));
+});
+
+test("gateway config admits the full tool catalog when enabled for the gateway and tenant", () => {
+  const scopes = "workspace.memberships.read,crm.leads.write,erp.quotes.write";
+  const tenant = { code: "jsm", display_name: "JSM", mcp_url: "https://mcp.jsm.example/mcp", issuer: "https://crm.jsm.example/oauth", client_id: "gateway-jsm", client_secret: "synthetic-tenant-client-secret-32-chars", allowed_scopes: scopes.split(",") };
+  const config = loadGatewayConfig({ ...baseEnv, GATEWAY_ALLOWED_SCOPES: scopes, GATEWAY_TENANTS_JSON: JSON.stringify([tenant]) });
+  assert.deepEqual(config.allowedScopes, scopes.split(","));
+  assert.deepEqual(config.tenants[0]!.allowedScopes, scopes.split(","));
 });
 
 test("gateway admits confirmed CRM actions only when enabled for both the gateway and tenant", () => {

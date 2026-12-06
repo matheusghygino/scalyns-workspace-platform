@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import test from "node:test";
-import { quoRequest, QuoRequestError, safeQuoDiagnostics } from "./quo-client.js";
+import { quoRequest, QuoRequestError, safeQuoDiagnostics, verifyQuoWebhookSignature } from "./quo-client.js";
 
 test("Quo diagnostics preserve actionable upstream fields and redact echoed credentials and personal data", async (context) => {
   const key = "synthetic-api-secret-for-quo";
@@ -64,4 +65,17 @@ test("cursor validation diagnostics identify pageToken without exposing raw or d
     assert.ok(exposed.includes("Invalid or expired pagination cursor."));
     return true;
   });
+});
+
+test("Quo webhook signatures require a fresh Standard Webhooks v1 signature", () => {
+  const secret = "whsec_c3ludGhldGljLXdlYmhvb2sta2V5";
+  const webhookId = "msg_synthetic";
+  const timestamp = "1735689600";
+  const rawBody = '{"type":"conversation.updated"}';
+  const key = Buffer.from(secret.replace("whsec_", ""), "base64");
+  const signature = createHmac("sha256", key).update(`${webhookId}.${timestamp}.${rawBody}`).digest("base64");
+  const now = Number(timestamp) * 1000;
+  assert.equal(verifyQuoWebhookSignature({ rawBody, webhookId, timestamp, signature: `v1,${signature}`, secret, now }), true);
+  assert.equal(verifyQuoWebhookSignature({ rawBody: "{}", webhookId, timestamp, signature: `v1,${signature}`, secret, now }), false);
+  assert.equal(verifyQuoWebhookSignature({ rawBody, webhookId, timestamp, signature: `v1,${signature}`, secret, now: now + 5 * 60_001 }), false);
 });

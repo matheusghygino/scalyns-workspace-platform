@@ -48,8 +48,11 @@ export function ActivitiesPage(props: { workspaceId: string }) {
   const [reminderSettings, setReminderSettings] = useState<ReminderSettings>(() => loadReminderSettings(props.workspaceId));
   const [activeReminder, setActiveReminder] = useState<ActivityRecord | null>(null);
   const [alertedReminderKeys, setAlertedReminderKeys] = useState<Set<string>>(() => new Set());
+  const [selectedActivityIds, setSelectedActivityIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   useEffect(() => { void loadReferenceData(); }, [props.workspaceId]);
+  useEffect(() => { setSelectedActivityIds([]); }, [props.workspaceId, listStatusView, viewMode, filters, search]);
   useEffect(() => { void loadActivities(); }, [props.workspaceId, filters]);
   useEffect(() => { void loadCalendarActivities(); }, [props.workspaceId, filters, viewMode, calendarDate]);
   useEffect(() => { setReminderSettings(loadReminderSettings(props.workspaceId)); setAlertedReminderKeys(new Set()); }, [props.workspaceId]);
@@ -186,6 +189,33 @@ export function ActivitiesPage(props: { workspaceId: string }) {
     await loadCalendarActivities();
   }
 
+  async function bulkActivityAction(status: ActivityStatus) {
+    if (!selectedActivityIds.length || bulkBusy) return;
+    if (status === "archived" && !confirm(`${t("common.delete_selected")} (${selectedActivityIds.length})?`)) return;
+    setBulkBusy(true);
+    setError("");
+    setSuccess("");
+    const results = await Promise.all(selectedActivityIds.map(async (id) => {
+      const action = status === "completed" ? "complete" : status === "canceled" ? "cancel" : status === "pending" ? "reopen" : null;
+      const path = action ? `/activities/${id}/${action}` : `/activities/${id}`;
+      const method = action ? "POST" : "DELETE";
+      try {
+        const response = await fetchJson(path, { csrf: true, method, workspaceId: props.workspaceId });
+        return response.ok ? { id, ok: true } : { id, ok: false, message: getApiErrorMessage(await response.json()) };
+      } catch {
+        return { id, ok: false, message: t("error.request_failed") };
+      }
+    }));
+    const failed = results.filter((result) => !result.ok);
+    setSelectedActivityIds(failed.map((result) => result.id));
+    const firstFailure = failed[0];
+    if (firstFailure && "message" in firstFailure && firstFailure.message) setError(firstFailure.message);
+    else setSuccess(status === "archived" ? t("common.bulk_deleted") : t("common.bulk_updated"));
+    await loadActivities();
+    await loadCalendarActivities();
+    setBulkBusy(false);
+  }
+
   function updateReminderSettings(next: ReminderSettings) {
     setReminderSettings(next);
     window.localStorage.setItem(reminderSettingsKey(props.workspaceId), JSON.stringify(next));
@@ -266,8 +296,20 @@ export function ActivitiesPage(props: { workspaceId: string }) {
 
       {viewMode === "list" ? <Tabs<ListStatusView> value={listStatusView} items={[{ label: `${t("activities.pending_list")} (${pendingActivities.length})`, value: "pending" }, { label: `${t("activities.completed_list")} (${completedActivities.length})`, value: "completed" }]} onChange={setListStatusView} /> : null}
 
+      {viewMode === "list" && selectedActivityIds.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-panel border border-surface-border bg-surface-panel px-3 py-2 shadow-sm">
+          <span className="text-sm font-medium text-text-primary">{t("common.selected")}: {selectedActivityIds.length}</span>
+          <select aria-label={t("common.move_selected")} className="rounded-lg border border-surface-border bg-surface-panel px-3 py-2 text-sm" defaultValue="" disabled={bulkBusy} onChange={(event) => { const value = event.target.value as ActivityStatus; event.target.value = ""; if (value) void bulkActivityAction(value); }}>
+            <option value="" disabled>{t("common.move_selected")}...</option>
+            {(["pending", "completed", "canceled"] as ActivityStatus[]).map((status) => <option key={status} value={status}>{t(`activities.status_${status}`)}</option>)}
+          </select>
+          <Button variant="danger" disabled={bulkBusy} onClick={() => void bulkActivityAction("archived")}>{t("common.delete_selected")} ({selectedActivityIds.length})</Button>
+          <Button disabled={bulkBusy} onClick={() => setSelectedActivityIds([])}>{t("common.clear_selection")}</Button>
+        </div>
+      ) : null}
+
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
-      {viewMode === "list" ? <ActivityList activities={visibleListActivities} listStatusView={listStatusView} loading={loading} onComplete={completeActivity} onDelete={deleteActivity} onEdit={(activity) => { setModalActivity(activity); setModalError(""); setModalMode("edit"); }} onReopen={reopenActivity} onView={(activity) => { setModalActivity(activity); setModalError(""); setModalMode("view"); }} /> : <ActivityCalendar activities={calendarActivities} date={calendarDate} mode={viewMode} onOpen={(activity) => { setModalActivity(activity); setModalError(""); setModalMode("view"); }} />}
+      {viewMode === "list" ? <ActivityList activities={visibleListActivities} listStatusView={listStatusView} loading={loading} selectedIds={selectedActivityIds} onSelectAll={(checked) => setSelectedActivityIds(checked ? visibleListActivities.map((activity) => activity.id) : [])} onToggleSelect={(id) => setSelectedActivityIds((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])} onComplete={completeActivity} onDelete={deleteActivity} onEdit={(activity) => { setModalActivity(activity); setModalError(""); setModalMode("edit"); }} onReopen={reopenActivity} onView={(activity) => { setModalActivity(activity); setModalError(""); setModalMode("view"); }} /> : <ActivityCalendar activities={calendarActivities} date={calendarDate} mode={viewMode} onOpen={(activity) => { setModalActivity(activity); setModalError(""); setModalMode("view"); }} />}
         <TodoPanel activities={openActivities} onComplete={completeActivity} onOpen={(activity) => { setModalActivity(activity); setModalError(""); setModalMode("view"); }} />
       </div>
 
@@ -288,10 +330,11 @@ function ReminderPopup(props: { activity: ActivityRecord; onClose: () => void; o
   return <div className="fixed bottom-5 right-5 z-[80] w-[min(420px,calc(100vw-2.5rem))] rounded-panel border border-amber-200 bg-surface-panel p-4 shadow-2xl"><div className="text-xs font-semibold uppercase tracking-wide text-amber-700">Reminder</div><h3 className="mt-1 text-lg font-semibold text-text-primary">{props.activity.title}</h3><p className="mt-1 text-sm text-text-muted">{t(`activities.type_${props.activity.type}`)} due {formatDate(props.activity.dueAt)}</p><div className="mt-4 flex justify-end gap-2"><Button onClick={props.onClose}>Dismiss</Button><Button variant="primary" onClick={() => props.onOpen(props.activity)}>Open</Button></div></div>;
 }
 
-function ActivityList(props: { activities: ActivityRecord[]; listStatusView: ListStatusView; loading: boolean; onComplete: (activity: ActivityRecord) => void; onDelete: (activity: ActivityRecord) => void; onEdit: (activity: ActivityRecord) => void; onReopen: (activity: ActivityRecord) => void; onView: (activity: ActivityRecord) => void }) {
+function ActivityList(props: { activities: ActivityRecord[]; listStatusView: ListStatusView; loading: boolean; selectedIds: string[]; onSelectAll: (checked: boolean) => void; onToggleSelect: (id: string) => void; onComplete: (activity: ActivityRecord) => void; onDelete: (activity: ActivityRecord) => void; onEdit: (activity: ActivityRecord) => void; onReopen: (activity: ActivityRecord) => void; onView: (activity: ActivityRecord) => void }) {
   if (props.loading) return <ListState title={t("activities.loading")} description={t("activities.loading_description")} />;
   if (!props.activities.length) return <ListState title={props.listStatusView === "pending" ? t("activities.empty_pending_title") : t("activities.empty_completed_title")} description={props.listStatusView === "pending" ? t("activities.empty_pending_description") : t("activities.empty_completed_description")} />;
-  return <div className="overflow-hidden rounded-panel border border-surface-border bg-surface-panel shadow-sm"><table className="min-w-full divide-y divide-surface-border text-sm"><thead className="bg-surface-canvas text-left text-xs uppercase tracking-wide text-text-muted"><tr><th className="px-4 py-3">{t("common.title")}</th><th className="px-4 py-3">{t("common.type")}</th><th className="px-4 py-3">{t("common.owner")}</th><th className="px-4 py-3">{t("activities.due_at")}</th><th className="px-4 py-3">{t("common.status")}</th><th className="px-4 py-3 text-right">{t("common.actions")}</th></tr></thead><tbody className="divide-y divide-surface-border">{props.activities.map((activity) => <tr key={activity.id}><td className="px-4 py-3"><button className="font-medium text-text-primary hover:underline" type="button" onClick={() => props.onView(activity)}>{activity.title}</button><TagLine tags={activity.tags ?? []} />{activity.isOverdue ? <Badge className="mt-1" tone="danger">{t("activities.overdue")}</Badge> : null}</td><td className="px-4 py-3">{t(`activities.type_${activity.type}`)}</td><td className="px-4 py-3">{activity.owner?.name || activity.owner?.email || "-"}</td><td className="px-4 py-3">{formatDate(activity.dueAt)}</td><td className="px-4 py-3"><StatusBadge status={activity.status} /></td><td className="px-4 py-3"><div className="flex justify-end gap-2"><Button size="sm" variant="ghost" onClick={() => props.onEdit(activity)}>{t("common.edit")}</Button>{activity.status === "completed" ? <Button size="sm" variant="ghost" onClick={() => props.onReopen(activity)}>{t("activities.reopen")}</Button> : <Button size="sm" variant="ghost" onClick={() => props.onComplete(activity)}>{t("activities.complete")}</Button>}<Button size="sm" variant="dangerSecondary" onClick={() => props.onDelete(activity)}>{t("common.delete")}</Button></div></td></tr>)}</tbody></table></div>;
+  const allSelected = props.activities.length > 0 && props.activities.every((activity) => props.selectedIds.includes(activity.id));
+  return <div className="overflow-hidden rounded-panel border border-surface-border bg-surface-panel shadow-sm"><table className="min-w-full divide-y divide-surface-border text-sm"><thead className="bg-surface-canvas text-left text-xs uppercase tracking-wide text-text-muted"><tr><th className="w-10 px-4 py-3"><input aria-label={t("common.selected")} checked={allSelected} type="checkbox" onChange={(event) => props.onSelectAll(event.target.checked)} /></th><th className="px-4 py-3">{t("common.title")}</th><th className="px-4 py-3">{t("common.type")}</th><th className="px-4 py-3">{t("common.owner")}</th><th className="px-4 py-3">{t("activities.due_at")}</th><th className="px-4 py-3">{t("common.status")}</th><th className="px-4 py-3 text-right">{t("common.actions")}</th></tr></thead><tbody className="divide-y divide-surface-border">{props.activities.map((activity) => <tr className={props.selectedIds.includes(activity.id) ? "bg-brand-soft/30" : undefined} key={activity.id}><td className="px-4 py-3"><input aria-label={activity.title} checked={props.selectedIds.includes(activity.id)} type="checkbox" onChange={() => props.onToggleSelect(activity.id)} /></td><td className="px-4 py-3"><button className="font-medium text-text-primary hover:underline" type="button" onClick={() => props.onView(activity)}>{activity.title}</button><TagLine tags={activity.tags ?? []} />{activity.isOverdue ? <Badge className="mt-1" tone="danger">{t("activities.overdue")}</Badge> : null}</td><td className="px-4 py-3">{t(`activities.type_${activity.type}`)}</td><td className="px-4 py-3">{activity.owner?.name || activity.owner?.email || "-"}</td><td className="px-4 py-3">{formatDate(activity.dueAt)}</td><td className="px-4 py-3"><StatusBadge status={activity.status} /></td><td className="px-4 py-3"><div className="flex justify-end gap-2"><Button size="sm" variant="ghost" onClick={() => props.onEdit(activity)}>{t("common.edit")}</Button>{activity.status === "completed" ? <Button size="sm" variant="ghost" onClick={() => props.onReopen(activity)}>{t("activities.reopen")}</Button> : <Button size="sm" variant="ghost" onClick={() => props.onComplete(activity)}>{t("activities.complete")}</Button>}<Button size="sm" variant="dangerSecondary" onClick={() => props.onDelete(activity)}>{t("common.delete")}</Button></div></td></tr>)}</tbody></table></div>;
 }
 
 function ActivityCalendar(props: { activities: ActivityRecord[]; date: Date; mode: "month" | "week"; onOpen: (activity: ActivityRecord) => void }) {

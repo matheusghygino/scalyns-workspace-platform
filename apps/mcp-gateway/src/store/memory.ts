@@ -7,6 +7,7 @@ import type {
   CreateTenantInput,
   CreateTokenInput,
   GatewayStore,
+  RotateRefreshTokenInput,
   TenantRecord,
   TokenRecord,
 } from "./types.js";
@@ -16,6 +17,7 @@ export class MemoryGatewayStore implements GatewayStore {
   private readonly requests = new Map<string, AuthorizationRequestRecord>();
   private readonly connections = new Map<string, ConnectionRecord>();
   private readonly tokens = new Map<string, TokenRecord>();
+  private readonly connectionLocks = new Map<string, Promise<void>>();
 
   async seedTenants(tenants: CreateTenantInput[]): Promise<void> {
     for (const tenant of tenants) {
@@ -126,6 +128,26 @@ export class MemoryGatewayStore implements GatewayStore {
     this.connections.set(id, { ...connection, tenantAccessTokenEncrypted: accessTokenEncrypted, tenantRefreshTokenEncrypted: refreshTokenEncrypted ?? connection.tenantRefreshTokenEncrypted, tenantTokenExpiresAt: expiresAt, updatedAt: new Date() });
   }
 
+  async bindConnectionClient(id: string, clientId: string): Promise<void> {
+    const connection = this.connections.get(id);
+    if (connection && !connection.clientId) this.connections.set(id, { ...connection, clientId, updatedAt: new Date() });
+  }
+
+  async withConnectionLock<T>(connectionId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.connectionLocks.get(connectionId) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => { release = resolve; });
+    const tail = previous.then(() => current);
+    this.connectionLocks.set(connectionId, tail);
+    await previous;
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.connectionLocks.get(connectionId) === tail) this.connectionLocks.delete(connectionId);
+    }
+  }
+
   async revokeConnection(id: string): Promise<void> {
     const connection = this.connections.get(id);
     if (connection) this.connections.set(id, { ...connection, revokedAt: new Date(), updatedAt: new Date() });
@@ -141,6 +163,19 @@ export class MemoryGatewayStore implements GatewayStore {
   async getTokenByHash(tokenHash: string): Promise<TokenRecord | undefined> {
     const token = this.tokens.get(tokenHash);
     return token ? { ...token, scopes: [...token.scopes] } : undefined;
+  }
+
+  async rotateRefreshToken(input: RotateRefreshTokenInput): Promise<TokenRecord | undefined> {
+    const current = this.tokens.get(input.currentTokenHash);
+    if (!current || current.kind !== "refresh" || current.revokedAt || current.expiresAt <= new Date()) return undefined;
+    const now = new Date();
+    const revoked = { ...current, revokedAt: now };
+    const access: TokenRecord = { tokenHash: input.accessTokenHash, kind: "access", connectionId: current.connectionId, scopes: [...current.scopes], expiresAt: input.accessTokenExpiresAt, revokedAt: null, createdAt: now };
+    const refresh: TokenRecord = { tokenHash: input.refreshTokenHash, kind: "refresh", connectionId: current.connectionId, scopes: [...current.scopes], expiresAt: input.refreshTokenExpiresAt, revokedAt: null, createdAt: now };
+    this.tokens.set(current.tokenHash, revoked);
+    this.tokens.set(access.tokenHash, access);
+    this.tokens.set(refresh.tokenHash, refresh);
+    return { ...revoked, scopes: [...revoked.scopes] };
   }
 
   async revokeToken(tokenHash: string): Promise<void> {

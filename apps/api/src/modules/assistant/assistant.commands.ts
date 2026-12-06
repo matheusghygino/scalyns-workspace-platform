@@ -15,7 +15,8 @@ import { automationDefinitionSchema, type AutomationDefinition } from "../automa
 import type { CreateAutomationInput } from "../automations/automation.validators.js";
 import { createExpense, createInvoice, createOrder, createQuote, getCustomer } from "../erp/erp.service.js";
 import { createExpenseSchema, createInvoiceSchema, createOrderSchema, createQuoteSchema } from "../erp/erp.validators.js";
-import { archivePipeline, archiveStage, createLead, createLeadNote, createPipeline, createStage, getLead, getPipeline, updateLead, updatePipeline, updateStage } from "../pipelines/pipeline.service.js";
+import { archiveLead, archiveLeadBatch, archivePipeline, archiveStage, createLead, createLeadNote, createPipeline, createStage, getLead, getPipeline, previewLeadArchiveBatch, restoreLead, updateLead, updatePipeline, updateStage } from "../pipelines/pipeline.service.js";
+import { archiveActivity, cancelActivity } from "../activities/activity.service.js";
 import { findStageById } from "../pipelines/pipeline.repository.js";
 import { createLeadSchema } from "../pipelines/pipeline.validators.js";
 import { archiveTemplate, createCampaign, cancelCampaign, createTemplate, estimateCampaignRecipients, getCampaign, getTemplate, updateCampaign, updateTemplate } from "../email/email.service.js";
@@ -26,6 +27,8 @@ import { activateMarketingSequence, archiveMarketingSequence, cancelMarketingEnr
 import { createSequenceSchema, enrollmentCancelSchema, enrollmentCreateSchema, sequenceTargetSchema, updateSequenceSchema } from "../marketing-sequences/marketing-sequence.validators.js";
 import { createSmsCampaignSchema } from "../sms-marketing/sms-marketing.validators.js";
 import { assertIntegrationUse } from "../integrations/integration.policy.js";
+import { applyEligibleReconciliationCases, applyReconciliationCase, dismissReconciliationCase, getReconciliationCase, getReconciliationConfig, getReconciliationEffect, reclassifyReconciliationCases, revertReconciliationEffect, updateReconciliationConfig } from "../reconciliation/reconciliation.service.js";
+import { requestReconciliationScan } from "../reconciliation/reconciliation.runs.js";
 import { calculateDocumentTotals, FinancialError } from "@scalyns/erp-domain";
 
 type Access = NonNullable<Awaited<ReturnType<typeof resolveMembershipPermissions>>>;
@@ -40,7 +43,7 @@ export interface PreparedAssistantCommand {
 function leadScope(access: Access, action: "read" | "create" | "update" | "move" | "assign" | "archive"): LeadScope | null {
   return (["workspace", "team", "self"] as const).find((scope) => hasPermission(access.permissions, `leads.${action}.${scope}`)) ?? null;
 }
-function activityScope(access: Access, action: "read" | "update" | "complete" | "assign"): ActivityScope | null { return activityPermissionScope(access, action); }
+function activityScope(access: Access, action: "read" | "update" | "complete" | "assign" | "delete"): ActivityScope | null { return activityPermissionScope(access, action); }
 function canUseMemory(access: Access, name: AssistantCommandName): boolean {
   if (!access.appKeys.includes(assistantCommands[name].app)) return false;
   switch (name) {
@@ -93,6 +96,23 @@ function canUseMemory(access: Access, name: AssistantCommandName): boolean {
     case "crm_prepare_marketing_enrollment_create":
     case "crm_prepare_marketing_enrollment_cancel":
       return hasPermission(access.permissions, "email.sequences.send.workspace");
+    case "crm_prepare_lead_archive":
+    case "crm_prepare_lead_restore":
+    case "crm_prepare_lead_archive_batch":
+      return Boolean(leadScope(access, "archive"));
+    case "crm_prepare_activity_archive":
+      return Boolean(activityPermissionScope(access, "delete"));
+    case "crm_prepare_activity_cancel":
+      return Boolean(activityPermissionScope(access, "complete"));
+    case "crm_prepare_reconciliation_case_apply":
+    case "crm_prepare_reconciliation_case_dismiss":
+    case "crm_prepare_reconciliation_contact_only_reclassify":
+    case "crm_prepare_reconciliation_apply_eligible":
+    case "crm_prepare_reconciliation_effect_revert":
+      return hasPermission(access.permissions, "reconciliation.apply.workspace");
+    case "crm_prepare_reconciliation_scan":
+    case "crm_prepare_reconciliation_config_update":
+      return hasPermission(access.permissions, "reconciliation.manage.workspace");
     case "erp_prepare_quote_draft": return hasPermission(access.permissions, "erp.create_quote");
     case "erp_prepare_order_draft": return hasPermission(access.permissions, "erp.create_order");
     case "erp_prepare_expense_draft": return hasPermission(access.permissions, "erp.manage_expenses");
@@ -104,12 +124,12 @@ export function availableAssistantCommandNames(access: Access, apps?: Array<"crm
   return assistantCommandNames.filter((name) => (!apps || apps.includes(assistantCommands[name].app)) && canUseMemory(access, name));
 }
 function requireCommand(access: Access, name: AssistantCommandName) { if (!canUseMemory(access, name)) throw forbidden("permission_denied"); }
-function requireLead(access: Access, action: "read" | "update" | "move" | "assign"): LeadScope {
+function requireLead(access: Access, action: "read" | "update" | "move" | "assign" | "archive"): LeadScope {
   const scope = leadScope(access, action);
   if (!scope) throw forbidden("permission_denied");
   return scope;
 }
-function requireActivity(access: Access, action: "read" | "update" | "complete" | "assign"): ActivityScope {
+function requireActivity(access: Access, action: "read" | "update" | "complete" | "assign" | "delete"): ActivityScope {
   const scope = activityScope(access, action);
   if (!scope) throw forbidden("permission_denied");
   return scope;
@@ -440,14 +460,20 @@ export async function prepareAssistantCommand(database: typeof db, actor: Actor,
       if (!hasPermission(access.permissions, "automations.manage.workspace")) throw forbidden("permission_denied");
       const definition = "definition" in input ? automationDefinitionSchema.parse(input.definition) : automationDefinitionSchema.parse({
         version: 2,
-        trigger: input.trigger.type === "lead.created" ? { type: "lead.created", ...(input.trigger.pipelineId ? { pipelineId: input.trigger.pipelineId } : {}) } : input.trigger.type === "lead.status_changed" ? { type: "lead.status_changed", status: "won", ...(input.trigger.pipelineId ? { pipelineId: input.trigger.pipelineId } : {}) } : { type: "manual" },
+        trigger: input.trigger.type === "lead.created" ? { type: "lead.created" as const, ...(input.trigger.pipelineId ? { pipelineId: input.trigger.pipelineId } : {}) }
+          : input.trigger.type === "lead.moved" ? { type: "lead.moved" as const, ...(input.trigger.pipelineId ? { pipelineId: input.trigger.pipelineId } : {}), ...(input.trigger.stageId ? { stageId: input.trigger.stageId } : {}), ...(input.trigger.fromStageId ? { fromStageId: input.trigger.fromStageId } : {}) }
+          : input.trigger.type === "lead.stage_dwell" ? { type: "lead.stage_dwell" as const, pipelineId: input.trigger.pipelineId, stageId: input.trigger.stageId, days: input.trigger.days }
+          : input.trigger.type === "lead.status_changed" ? { type: "lead.status_changed" as const, status: input.trigger.status, ...(input.trigger.pipelineId ? { pipelineId: input.trigger.pipelineId } : {}) }
+          : { type: "manual" as const },
         steps: input.actions.map((action, index) => {
           const id = `step-${index + 1}`;
           if (action.type === "create_activity") return { id, type: "create_activity" as const, config: { title: action.title, activityType: action.activityType ?? "task", dueInMinutes: action.dueInMinutes ?? 1440, priority: action.priority ?? "medium", ...(action.description ? { description: action.description } : {}), assignToOwner: true } };
           if (action.type === "create_note") return { id, type: "create_note" as const, config: { body: action.body } };
-          if (action.type === "move_stage") return { id, type: "move_stage" as const, config: { stageId: action.stageId } };
+          if (action.type === "move_stage") return { id, type: "move_stage" as const, config: { ...(action.pipelineId ? { pipelineId: action.pipelineId } : {}), stageId: action.stageId } };
           if (action.type === "send_sms") return { id, type: "send_sms" as const, config: { channelId: action.channelId, content: action.content } };
           if (action.type === "send_email") return { id, type: "send_email" as const, config: { accountId: action.accountId, ...(action.templateId ? { templateId: action.templateId } : {}), ...(action.subject ? { subject: action.subject } : {}), ...(action.textBody ? { textBody: action.textBody } : {}) } };
+          if (action.type === "enroll_in_sequence") return { id, type: "enroll_in_sequence" as const, config: { sequenceId: action.sequenceId } };
+          if (action.type === "cancel_sequence_enrollment") return { id, type: "cancel_sequence_enrollment" as const, config: { sequenceId: action.sequenceId } };
           return { id, type: "update_lead" as const, config: { ...(action.description ? { description: action.description } : {}), ...(action.addTags ? { addTags: action.addTags } : {}) } };
         }),
       }) as AutomationDefinition;
@@ -459,7 +485,7 @@ export async function prepareAssistantCommand(database: typeof db, actor: Actor,
         preview: {
           title: "Criar automação em rascunho",
           summary: `A automação “${input.name}” será criada como rascunho, sem ativação.`,
-          details: [`Gatilho: ${definition.trigger.type}${definition.trigger.status ? ` para ${definition.trigger.status === "lost" ? "Lost" : "Won"}` : ""}`, `${definition.steps.length} passo(s) serão configurados.`, definition.conditions?.rules.length ? `${definition.conditions.rules.length} condição(ões).` : "Sem condições adicionais."],
+          details: [`Gatilho: ${definition.trigger.type}${definition.trigger.status ? ` para ${definition.trigger.status === "lost" ? "Lost" : "Won"}` : ""}${definition.trigger.days !== undefined ? ` após ${definition.trigger.days} dia(s)` : ""}`, `${definition.steps.length} passo(s) serão configurados.`, definition.conditions?.rules.length ? `${definition.conditions.rules.length} condição(ões).` : "Sem condições adicionais."],
           warnings: detailList(["A automação não será ativada por esta ação. Revise o rascunho e ative em uma confirmação separada.", allSteps.some((action) => action.type === "send_sms") && "O SMS não será enviado enquanto a automação permanecer em rascunho.", allSteps.some((action) => action.type === "send_email") && "O e-mail não será enviado enquanto a automação permanecer em rascunho."]),
         },
         execute: async (tx) => {
@@ -500,7 +526,7 @@ export async function prepareAssistantCommand(database: typeof db, actor: Actor,
         preview: {
           title: "Ativar automação",
           summary: `A automação “${flow.name}” será ativada.`,
-          details: [`Gatilho: ${definition.trigger.type}${definition.trigger.type === "lead.status_changed" ? " para Won" : ""}`, `${definition.steps.length} etapa(s) configuradas.`],
+          details: [`Gatilho: ${definition.trigger.type}${definition.trigger.status ? ` para ${definition.trigger.status === "lost" ? "Lost" : "Won"}` : ""}${definition.trigger.days !== undefined ? ` após ${definition.trigger.days} dia(s)` : ""}`, `${definition.steps.length} etapa(s) configuradas.`],
           warnings: ["Após a ativação, a automação pode executar ações reais, incluindo envio de e-mail/SMS e alterações em cards."],
         },
         execute: async (tx) => {
@@ -787,6 +813,216 @@ export async function prepareAssistantCommand(database: typeof db, actor: Actor,
         execute: async (tx) => {
           const result = await cancelSmsCampaign(tx, input.campaignId, actor);
           return { message: "Campanha SMS cancelada.", resourceId: result?.campaignId ?? input.campaignId, resourceType: "sms_campaign" };
+        },
+      };
+    }
+    case "crm_prepare_lead_archive": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      const scope = requireLead(access, "read");
+      const lead = await getLead(database, { leadId: input.leadId, membershipId: actor.membershipId, scope, workspaceId: actor.workspaceId }, { includeHistory: false });
+      const eligibility = await previewLeadArchiveBatch(database, actor.workspaceId, actor.membershipId, [{ leadId: input.leadId, expectedUpdatedAt: input.expectedUpdatedAt }]);
+      if (!eligibility.items[0]?.eligible) {
+        const reason = eligibility.items[0]?.reason ?? "lead_archive_blocked";
+        if (reason === "lead_not_found" || reason === "not_found") throw notFound("lead_not_found");
+        if (reason === "permission_denied" || reason === "forbidden") throw forbidden("permission_denied");
+        throw conflict(reason);
+      }
+      return {
+        input,
+        preview: {
+          title: "Arquivar oportunidade",
+          summary: `A oportunidade “${lead.title}” será arquivada de forma reversível.`,
+          details: detailList([`Status preservado: ${lead.status}`, `Motivo: ${input.reason}`]),
+          warnings: ["Clientes e oportunidades com serviço agendado são bloqueados.", "O arquivamento não marca o card como perdido ou ganho e pode ser restaurado."],
+        },
+        execute: async (tx) => {
+          const archived = await archiveLead(tx, input.leadId, { ...actor, scope: requireLead(access, "archive") }, { expectedUpdatedAt: input.expectedUpdatedAt, reason: input.reason });
+          return { message: "Oportunidade arquivada de forma reversível.", resourceId: archived?.id ?? input.leadId, resourceType: "lead" };
+        },
+      };
+    }
+    case "crm_prepare_lead_restore": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      return {
+        input,
+        preview: {
+          title: "Restaurar oportunidade",
+          summary: "A oportunidade arquivada voltará a aparecer nas listas e relatórios.",
+          details: [`Oportunidade: ${input.leadId}`, `Motivo: ${input.reason}`],
+          warnings: ["O status comercial e o histórico são preservados; nenhum card novo será criado."],
+        },
+        execute: async (tx) => {
+          const restored = await restoreLead(tx, input.leadId, { ...actor, scope: requireLead(access, "archive") }, { reason: input.reason });
+          return { message: "Oportunidade restaurada.", resourceId: restored.id, resourceType: "lead" };
+        },
+      };
+    }
+    case "crm_prepare_lead_archive_batch": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      const preview = await previewLeadArchiveBatch(database, actor.workspaceId, actor.membershipId, input.items);
+      if (!preview.eligible) throw badRequest("lead_archive_batch_empty");
+      return {
+        input,
+        preview: {
+          title: "Arquivar oportunidades em lote",
+          summary: `${preview.eligible} oportunidade(s) elegível(is); ${preview.blocked} bloqueada(s).`,
+          details: detailList([`Solicitadas: ${input.items.length}`, `Elegíveis: ${preview.eligible}`, `Bloqueadas: ${preview.blocked}`, `Motivo: ${input.reason}`]),
+          warnings: ["Cada item é revalidado individualmente; falhas parciais são devolvidas no receipt.", "Clientes e oportunidades com serviço agendado permanecem ativos."],
+        },
+        execute: async (tx) => {
+          const result = await archiveLeadBatch(tx, { ...actor, scope: requireLead(access, "archive") }, input.items, input.reason);
+          return { message: `${result.archived} oportunidade(s) arquivada(s); ${result.failed} falha(s).`, resourceType: "lead_batch", results: result.results };
+        },
+      };
+    }
+    case "crm_prepare_activity_archive": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      const activity = await getActivity(database, { activityId: input.activityId, membershipId: actor.membershipId, scope: requireActivity(access, "read"), workspaceId: actor.workspaceId });
+      return {
+        input,
+        preview: {
+          title: "Arquivar atividade",
+          summary: `A atividade “${activity.title}” será arquivada de forma reversível.`,
+          details: detailList([`Status atual: ${activity.status}`, `Motivo: ${input.reason}`]),
+          warnings: ["O arquivamento não conclui a atividade e não dispara automações de conclusão."],
+        },
+        execute: async (tx) => {
+          await archiveActivity(tx, input.activityId, { ...actor, scope: requireActivity(access, "delete") }, { expectedVersion: input.expectedVersion });
+          return { message: "Atividade arquivada.", resourceId: input.activityId, resourceType: "activity" };
+        },
+      };
+    }
+    case "crm_prepare_activity_cancel": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      const activity = await getActivity(database, { activityId: input.activityId, membershipId: actor.membershipId, scope: requireActivity(access, "read"), workspaceId: actor.workspaceId });
+      if (input.expectedVersion && activity.version !== input.expectedVersion) throw conflict("activity_version_changed");
+      return {
+        input,
+        preview: {
+          title: "Cancelar atividade obsoleta",
+          summary: `A atividade “${activity.title}” será cancelada.`,
+          details: detailList([`Status atual: ${activity.status}`, `Motivo: ${input.reason}`]),
+          warnings: ["Cancelar não marca a atividade como concluída e não dispara automações de conclusão."],
+        },
+        execute: async (tx) => {
+          await cancelActivity(tx, input.activityId, { ...actor, scope: requireActivity(access, "complete") }, { expectedVersion: input.expectedVersion });
+          return { message: "Atividade cancelada.", resourceId: input.activityId, resourceType: "activity" };
+        },
+      };
+    }
+    case "crm_prepare_reconciliation_case_apply": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      if (!hasPermission(access.permissions, "reconciliation.apply.workspace")) throw forbidden("permission_denied");
+      const config = await getReconciliationConfig(database, actor.workspaceId);
+      if (!config.enabled) throw badRequest("reconciliation_disabled");
+      if (config.mode === "observe") throw badRequest("reconciliation_observe_mode");
+      const current = await getReconciliationCase(database, actor.workspaceId, input.caseId);
+      if (current.case.version !== input.expectedVersion) throw conflict("reconciliation_case_version_changed");
+      if (["applied", "resolved", "dismissed"].includes(current.case.status)) throw conflict("reconciliation_case_not_open");
+      const action = typeof current.case.proposal === "object" && current.case.proposal && "action" in current.case.proposal ? String(current.case.proposal.action) : "unknown";
+      return {
+        input,
+        preview: {
+          title: "Aplicar decisão de conciliação",
+          summary: current.case.title,
+          details: detailList([`Tipo: ${current.case.caseType}`, `Confiança: ${current.case.confidence}%`, `Ação proposta: ${action}`, `Versão revisada: ${current.case.version}`]),
+          warnings: [
+            "A versão, as evidências, o tenant e as permissões serão revalidados antes da escrita.",
+            action === "merge_contacts" ? "Esta ação arquiva contatos duplicados após prova de identidade; a revisão humana é obrigatória." : "A ação será registrada com receipt e histórico auditável.",
+          ],
+        },
+        execute: async (tx) => {
+          const result = await applyReconciliationCase(tx, actor.workspaceId, input.caseId, actor, { expectedVersion: input.expectedVersion, idempotencyKey: `assistant:${input.caseId}:${input.expectedVersion}` });
+          const effect = result.effect;
+          if (!effect) throw new ApiError(503, "reconciliation_effect_unavailable", "reconciliation_effect_unavailable");
+          return { message: result.replayed ? "Decisão de conciliação já aplicada; receipt reutilizado." : "Decisão de conciliação aplicada.", ...(effect.resourceId ? { resourceId: effect.resourceId } : {}), resourceType: effect.resourceType ?? "reconciliation_case" };
+        },
+      };
+    }
+    case "crm_prepare_reconciliation_case_dismiss": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      if (!hasPermission(access.permissions, "reconciliation.apply.workspace")) throw forbidden("permission_denied");
+      const current = await getReconciliationCase(database, actor.workspaceId, input.caseId);
+      if (current.case.version !== input.expectedVersion) throw conflict("reconciliation_case_version_changed");
+      if (["applied", "resolved", "dismissed"].includes(current.case.status)) throw conflict("reconciliation_case_not_open");
+      return {
+        input,
+        preview: {
+          title: "Descartar caso de conciliação",
+          summary: current.case.title,
+          details: detailList([`Tipo: ${current.case.caseType}`, `Versão revisada: ${current.case.version}`, `Motivo: ${input.reason}`]),
+          warnings: ["O caso não será aplicado e ficará registrado como descartado para auditoria."],
+        },
+        execute: async (tx) => {
+          const result = await dismissReconciliationCase(tx, actor.workspaceId, input.caseId, actor, { expectedVersion: input.expectedVersion, reason: input.reason });
+          return { message: "Caso de conciliação descartado.", resourceId: result.case.id, resourceType: "reconciliation_case" };
+        },
+      };
+    }
+    case "crm_prepare_reconciliation_contact_only_reclassify": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      if (!hasPermission(access.permissions, "reconciliation.apply.workspace")) throw forbidden("permission_denied");
+      return {
+        input,
+        preview: {
+          title: "Reclassificar casos Quo como somente contato",
+          summary: "Casos sem evidência comercial serão resolvidos sem criar oportunidades.",
+          details: detailList([input.caseIds?.length ? `Casos indicados: ${input.caseIds.length}` : "Casos Quo elegíveis", `Limite: ${input.limit}`, input.createContacts ? "Criar contatos identificáveis ausentes" : "Não criar contatos ausentes"]),
+          warnings: ["Nenhuma oportunidade, campanha ou mensagem será criada.", "Casos modificados depois desta prévia são ignorados de forma segura."],
+        },
+        execute: async (tx) => {
+          const result = await reclassifyReconciliationCases(tx, actor.workspaceId, actor, { ...input, target: "contact_only" });
+          return { message: `${result.resolved} caso(s) reclassificado(s); ${result.contactsCreated} contato(s) criado(s).`, resourceType: "reconciliation_batch" };
+        },
+      };
+    }
+    case "crm_prepare_reconciliation_scan": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      if (!hasPermission(access.permissions, "reconciliation.manage.workspace")) throw forbidden("permission_denied");
+      return {
+        input,
+        preview: { title: input.mode === "full" ? "Varredura completa de conciliação" : "Varredura incremental de conciliação", summary: "O worker executará a varredura de forma assíncrona.", details: [`Modo: ${input.mode}`, "Eventos e casos permanecem idempotentes."], warnings: ["A varredura completa pode levar mais tempo e não altera registros por si só."] },
+        execute: async (tx) => {
+          const result = await requestReconciliationScan(tx, actor.workspaceId, actor, { mode: input.mode, requestId: input.requestId });
+          return { message: result.coalesced ? "Varredura já estava pendente ou em execução; execução existente reutilizada." : "Varredura solicitada.", resourceId: result.run.id, resourceType: "reconciliation_scan" };
+        },
+      };
+    }
+    case "crm_prepare_reconciliation_config_update": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      if (!hasPermission(access.permissions, "reconciliation.manage.workspace")) throw forbidden("permission_denied");
+      return {
+        input,
+        preview: { title: "Atualizar configuração de conciliação", summary: "A política da instância será alterada após confirmação.", details: detailList([input.mode && `Modo: ${input.mode}`, input.timezone && `Timezone: ${input.timezone}`, input.enabled !== undefined && `Ativo: ${input.enabled}`, input.rules && `${Object.keys(input.rules).length} regra(s) alterada(s)`]), warnings: ["Modo automático controlado deve ser habilitado apenas após validar as regras seguras."] },
+        execute: async (tx) => {
+          await updateReconciliationConfig(tx, actor.workspaceId, input);
+          return { message: "Configuração de conciliação atualizada.", resourceType: "reconciliation_config" };
+        },
+      };
+    }
+    case "crm_prepare_reconciliation_apply_eligible": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      if (!hasPermission(access.permissions, "reconciliation.apply.workspace")) throw forbidden("permission_denied");
+      return {
+        input,
+        preview: { title: "Aplicar casos elegíveis de conciliação", summary: "Somente casos elegíveis pelas regras automáticas serão aplicados.", details: [`Limite: ${input.limit}`, input.caseIds?.length ? `Casos indicados: ${input.caseIds.length}` : "Todos os casos elegíveis"], warnings: ["Casos ambíguos, merges não comprovados e revisão manual são ignorados."] },
+        execute: async (tx) => {
+          const result = await applyEligibleReconciliationCases(tx, actor.workspaceId, actor, input);
+          return { message: `${result.applied} caso(s) aplicado(s), ${result.evaluated} avaliado(s).`, resourceType: "reconciliation_batch" };
+        },
+      };
+    }
+    case "crm_prepare_reconciliation_effect_revert": {
+      const input = assistantCommands[name].input.parse(rawInput);
+      if (!hasPermission(access.permissions, "reconciliation.apply.workspace")) throw forbidden("permission_denied");
+      const effect = await getReconciliationEffect(database, actor.workspaceId, input.effectId);
+      if (!effect.reversible) throw badRequest("reconciliation_effect_not_reversible");
+      return {
+        input,
+        preview: { title: "Reverter alteração de conciliação", summary: `A ação ${effect.actionType} será revertida.`, details: [`Status atual: ${effect.status}`, effect.resourceType ? `Recurso: ${effect.resourceType}` : "Sem recurso externo"], warnings: ["A reversão é bloqueada se o estado atual não corresponder ao efeito aplicado."] },
+        execute: async (tx) => {
+          const result = await revertReconciliationEffect(tx, actor.workspaceId, input.effectId, actor);
+          return { message: result.replayed ? "Alteração já revertida." : "Alteração revertida.", ...(effect.resourceId ? { resourceId: effect.resourceId } : {}), resourceType: effect.resourceType ?? "reconciliation_effect" };
         },
       };
     }

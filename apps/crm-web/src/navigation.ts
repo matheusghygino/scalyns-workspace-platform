@@ -12,6 +12,10 @@ export type CrmPage =
   | "email-accounts"
   | "email-marketing"
   | "sms-marketing"
+  | "social"
+  | "social-posts"
+  | "social-inbox"
+  | "social-accounts"
   | "jobber"
   | "reconciliation"
   | "automations"
@@ -45,6 +49,10 @@ export const crmPages: CrmPage[] = [
   "email-accounts",
   "email-marketing",
   "sms-marketing",
+  "social",
+  "social-posts",
+  "social-inbox",
+  "social-accounts",
   "jobber",
   "reconciliation",
   "automations",
@@ -69,7 +77,7 @@ export function isAdminCrmPage(page: CrmPage): boolean {
 }
 
 export function isDemoRestrictedCrmPage(page: CrmPage): boolean {
-  return isAdminCrmPage(page) || page === "email-accounts" || page === "jobber" || page === "connections";
+  return isAdminCrmPage(page) || page === "email-accounts" || page === "jobber" || page === "connections" || page.startsWith("social");
 }
 
 export function getSidebarGroups(input: { isAdmin: boolean; isDemo?: boolean; jobberConnected?: boolean }): SidebarNavGroup[] {
@@ -102,6 +110,16 @@ export function getSidebarGroups(input: { isAdmin: boolean; isDemo?: boolean; jo
         ...(!input.isDemo ? [{ icon: "email", label: t("nav.email_accounts"), page: "email-accounts" as CrmPage }] : []),
       ],
     },
+    ...(!input.isDemo ? [{
+      id: "social",
+      label: t("nav.section.social"),
+      items: [
+        { icon: "social", label: t("nav.social_overview"), page: "social" as CrmPage },
+        { icon: "marketing", label: t("nav.social_posts"), page: "social-posts" as CrmPage },
+        { icon: "inbox", label: t("nav.social_inbox"), page: "social-inbox" as CrmPage },
+        { icon: "connectors", label: t("nav.social_accounts"), page: "social-accounts" as CrmPage },
+      ],
+    }] : []),
     {
       id: "marketing",
       label: t("nav.section.marketing"),

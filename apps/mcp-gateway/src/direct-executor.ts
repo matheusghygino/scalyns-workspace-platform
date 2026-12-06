@@ -15,11 +15,11 @@ export class DirectMcpExecutor {
 
   constructor(private readonly fetchImpl: typeof fetch, private readonly logger: GatewayLogger, private readonly allowLocalHttp: boolean) {}
 
-  async execute(tenant: TenantRecord, connectionScopes: readonly AssistantScope[], accessToken: string, executorClientSecret: string, method: string, headers: Headers, body: Buffer | undefined): Promise<Response> {
+  async execute(tenant: TenantRecord, connectionScopes: readonly AssistantScope[], accessToken: string, executorClientSecret: string, method: string, headers: Headers, body: Buffer | undefined, signal?: AbortSignal): Promise<Response> {
     const handler = this.handler(tenant, connectionScopes, executorClientSecret);
     const upstreamHeaders = new Headers(headers);
     upstreamHeaders.set("authorization", `Bearer ${accessToken}`);
-    return handler.fetch(new Request(tenant.mcpUrl, { method, headers: upstreamHeaders, body }));
+    return handler.fetch(new Request(tenant.mcpUrl, { method, headers: upstreamHeaders, body, signal }));
   }
 
   async close(): Promise<void> {

@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { AssistantScope } from "@scalyns/api-contracts";
-import type { GatewayConfig } from "./config.js";
+import type { GatewayClient, GatewayConfig } from "./config.js";
 import { html, json, oauthError, readForm, redirect, withQuery } from "./http.js";
 import { connectPage } from "./oauth/pages.js";
-import { exchangeTenantCode, refreshTenantToken, tenantAuthorizationUrl } from "./oauth/upstream.js";
+import { exchangeTenantCode, refreshTenantToken, tenantAuthorizationUrl, TenantTokenError } from "./oauth/upstream.js";
 import { DirectMcpExecutor } from "./direct-executor.js";
-import { decryptValue, encryptValue, hashToken, pkceChallenge, randomToken } from "./security/crypto.js";
+import { decryptValue, encryptValue, hashToken, pkceChallenge, randomToken, safeEqual } from "./security/crypto.js";
 import type { ConnectionRecord, TenantRecord } from "./store/types.js";
 import type { GatewayStore } from "./store/types.js";
 
@@ -14,6 +14,7 @@ export interface GatewayLogger { info(message: string, fields?: Record<string, u
 export interface GatewayDependencies { fetch?: FetchLike; logger?: GatewayLogger }
 
 const defaultLogger: GatewayLogger = { info: (message, fields) => console.info(message, fields ?? ""), error: (message, fields) => console.error(message, fields ?? "") };
+const gatewayVersion = process.env.APP_VERSION?.trim() || "0.6.0";
 
 export function createGatewayHandler(config: GatewayConfig, store: GatewayStore, dependencies: GatewayDependencies = {}) {
   const fetchImpl = dependencies.fetch ?? fetch;
@@ -30,9 +31,49 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
     return `Bearer resource_metadata="${metadataUrl}", error="invalid_token", error_description="Reconnect your Scalyns account"`;
   }
 
+  function findClient(clientId: string): GatewayClient | undefined {
+    return config.clients.find((client) => client.clientId === clientId);
+  }
+
+  function authenticateClient(request: Request, form: URLSearchParams): { client: GatewayClient } | { response: Response } {
+    const formClientId = form.get("client_id")?.trim() ?? "";
+    let clientId = formClientId;
+    let clientSecret = form.get("client_secret")?.trim() ?? "";
+    let usedBasic = false;
+    const header = request.headers.get("authorization");
+    if (header?.startsWith("Basic ")) {
+      usedBasic = true;
+      try {
+        const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
+        const separator = decoded.indexOf(":");
+        if (separator < 0) return { response: oauthError("invalid_client", "Invalid client authentication", 401) };
+        clientId = decoded.slice(0, separator);
+        clientSecret = decoded.slice(separator + 1);
+        if (formClientId && formClientId !== clientId) return { response: oauthError("invalid_client", "Client ID does not match client authentication", 401) };
+      } catch {
+        return { response: oauthError("invalid_client", "Invalid client authentication", 401) };
+      }
+    }
+    if (!clientId) return { response: oauthError("invalid_client", "Client authentication is required", 401) };
+    const client = findClient(clientId);
+    if (!client) return { response: oauthError("invalid_client", "Unknown client", 401) };
+    if (client.tokenEndpointAuthMethod === "none") {
+      if (usedBasic || clientSecret) return { response: oauthError("invalid_client", "Public clients must not use a client secret", 401) };
+      return { client };
+    }
+    if (client.tokenEndpointAuthMethod === "client_secret_basic" && !usedBasic) return { response: oauthError("invalid_client", "Client must authenticate with HTTP Basic", 401) };
+    if (client.tokenEndpointAuthMethod === "client_secret_post" && usedBasic) return { response: oauthError("invalid_client", "Client must authenticate in the request body", 401) };
+    if (!client.clientSecret || !clientSecret || !safeEqual(client.clientSecret, clientSecret)) return { response: oauthError("invalid_client", "Invalid client credentials", 401) };
+    return { client };
+  }
+
+  function connectForm(requestId: string, clientName: string, tenantCode?: string, error?: string): string {
+    return connectPage({ actionPath: `${oauthPath}/authorize`, requestId, clientName, tenantCode, error });
+  }
+
   async function fetchHandler(request: Request): Promise<Response> {
     const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === "/health") return json({ status: "ok", service: "scalyns-mcp-gateway" });
+    if (request.method === "GET" && url.pathname === "/health") return json({ status: "ok", service: "scalyns-mcp-gateway", version: gatewayVersion });
     if (request.method === "GET" && url.pathname === "/ready") return ready();
     if (request.method === "GET" && (url.pathname === "/.well-known/oauth-protected-resource" || url.pathname === `/.well-known/oauth-protected-resource${resource.pathname}`)) {
       return json({ resource: config.resourceUrl, authorization_servers: [config.issuer], scopes_supported: config.allowedScopes, bearer_methods_supported: ["header"], resource_name: "Scalyns" }, 200, { "access-control-allow-origin": "*" });
@@ -52,9 +93,9 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
   async function ready(): Promise<Response> {
     try {
       await store.listTenants();
-      return json({ status: "ready" });
+      return json({ status: "ready", version: gatewayVersion });
     } catch {
-      return json({ status: "unavailable" }, 503);
+      return json({ status: "unavailable", version: gatewayVersion }, 503);
     }
   }
 
@@ -62,8 +103,9 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
     const redirectUri = url.searchParams.get("redirect_uri") ?? "";
     try {
       const clientId = requireValue(url.searchParams.get("client_id"), "client_id");
-      if (clientId !== config.chatgptClientId) throw new OAuthIssue("invalid_client", "Unknown client");
-      if (!config.chatgptRedirectUris.includes(redirectUri)) throw new OAuthIssue("invalid_request", "Redirect URI is not registered");
+      const client = findClient(clientId);
+      if (!client) throw new OAuthIssue("invalid_client", "Unknown client");
+      if (!client.redirectUris.includes(redirectUri)) throw new OAuthIssue("invalid_request", "Redirect URI is not registered");
       const responseType = requireValue(url.searchParams.get("response_type"), "response_type");
       if (responseType !== "code") throw new OAuthIssue("unsupported_response_type", "Only authorization code is supported");
       const resource = requireValue(url.searchParams.get("resource"), "resource");
@@ -80,7 +122,7 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
       // A saved tenant is a convenience, not an authorization choice. Always
       // show the selector so a second CRM cannot be silently routed to the
       // tenant selected during an earlier connection.
-      return html(connectPage({ requestId: id, tenantCode: tenant?.status === "active" ? tenant.code : undefined, error: tenant && tenant.status !== "active" ? "O workspace salvo não está mais disponível." : undefined }));
+      return html(connectForm(id, client.clientName, tenant?.status === "active" ? tenant.code : undefined, tenant && tenant.status !== "active" ? "O workspace salvo não está mais disponível." : undefined));
     } catch (error) {
       if (error instanceof OAuthIssue) return oauthError(error.code, error.message);
       return oauthError("invalid_request", error instanceof Error ? error.message : "Invalid authorization request");
@@ -94,9 +136,11 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
     const tenantCode = (form.get("tenant") ?? "").trim().toLowerCase();
     const authorization = await store.getAuthorizationRequest(id);
     if (!authorization || authorization.status !== "pending" || authorization.expiresAt <= new Date()) return oauthError("invalid_request", "Authorization request expired");
+    const client = findClient(authorization.clientId);
+    if (!client) return oauthError("invalid_client", "Unknown client");
     const tenant = await store.getTenantByCode(tenantCode);
-    if (!tenant || tenant.status !== "active") return html(connectPage({ requestId: id, tenantCode, error: "Workspace não encontrado ou desativado." }), 400);
-    if (!authorization.scopes.every((scope) => tenant.allowedScopes.includes(scope))) return html(connectPage({ requestId: id, tenantCode, error: "O workspace não permite todos os escopos solicitados." }), 400);
+    if (!tenant || tenant.status !== "active") return html(connectForm(id, client.clientName, tenantCode, "Workspace não encontrado ou desativado."), 400);
+    if (!authorization.scopes.every((scope) => tenant.allowedScopes.includes(scope))) return html(connectForm(id, client.clientName, tenantCode, "O workspace não permite todos os escopos solicitados."), 400);
     return beginTenant(tenant, id, authorization.scopes);
   }
 
@@ -127,6 +171,7 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
       const connection = await store.createConnection({
         id: randomUUID(),
         tenantId: tenant.id,
+        clientId: authorization.clientId,
         scopes: authorization.scopes,
         tenantAccessTokenEncrypted: encryptValue(token.accessToken, config.storageKey),
         tenantRefreshTokenEncrypted: token.refreshToken ? encryptValue(token.refreshToken, config.storageKey) : null,
@@ -144,8 +189,9 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
   async function token(request: Request): Promise<Response> {
     let form: URLSearchParams;
     try { form = await readForm(request); } catch { return oauthError("invalid_request", "Form body required"); }
-    const clientId = form.get("client_id") ?? "";
-    if (clientId !== config.chatgptClientId) return oauthError("invalid_client", "Unknown client", 401);
+    const auth = authenticateClient(request, form);
+    if ("response" in auth) return auth.response;
+    const client = auth.client;
     if (form.get("resource") !== config.resourceUrl) return oauthError("invalid_target", "Resource must match the Scalyns MCP resource");
     const grantType = form.get("grant_type");
     if (grantType === "authorization_code") {
@@ -153,11 +199,13 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
       const redirectUri = form.get("redirect_uri") ?? "";
       const verifier = form.get("code_verifier") ?? "";
       if (!code || !redirectUri || !verifier) return oauthError("invalid_request", "code, redirect_uri and code_verifier are required");
-      const authorization = await store.consumeAuthorizationCode(hashToken(code), clientId, redirectUri);
+      const authorization = await store.consumeAuthorizationCode(hashToken(code), client.clientId, redirectUri);
       if (!authorization || !authorization.connectionId) return oauthError("invalid_grant", "Authorization code is invalid or already used");
       if (pkceChallenge(verifier) !== authorization.codeChallenge) return oauthError("invalid_grant", "PKCE verifier does not match");
       const connection = await store.getConnection(authorization.connectionId);
       if (!connection || connection.revokedAt) return oauthError("invalid_grant", "Connection is no longer active");
+      if (connection.clientId && connection.clientId !== client.clientId) return oauthError("invalid_grant", "Authorization code was issued to another client");
+      if (!connection.clientId) await store.bindConnectionClient(connection.id, client.clientId);
       return issueTokens(connection, authorization.scopes);
     }
     if (grantType === "refresh_token") {
@@ -167,12 +215,29 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
       if (!record || record.kind !== "refresh" || record.revokedAt || record.expiresAt <= new Date()) return oauthError("invalid_grant", "Refresh token is invalid");
       const connection = await store.getConnection(record.connectionId);
       if (!connection || connection.revokedAt) return oauthError("invalid_grant", "Connection is no longer active");
+      if (connection.clientId && connection.clientId !== client.clientId) return oauthError("invalid_grant", "Refresh token was issued to another client");
+      if (!connection.clientId) await store.bindConnectionClient(connection.id, client.clientId);
       const tenant = await store.getTenantById(connection.tenantId);
       if (!tenant || tenant.status !== "active") return oauthError("invalid_grant", "Tenant is disabled");
-      await store.revokeToken(record.tokenHash);
-      return issueTokens(connection, record.scopes);
+      const accessToken = randomToken(32);
+      const nextRefreshToken = randomToken(32);
+      const accessExpiresAt = new Date(Date.now() + config.accessTokenTtlSeconds * 1000);
+      const refreshExpiresAt = new Date(Date.now() + config.refreshTokenTtlSeconds * 1000);
+      const rotated = await store.rotateRefreshToken({
+        accessTokenExpiresAt: accessExpiresAt,
+        accessTokenHash: hashToken(accessToken),
+        currentTokenHash: record.tokenHash,
+        refreshTokenExpiresAt: refreshExpiresAt,
+        refreshTokenHash: hashToken(nextRefreshToken),
+      });
+      if (!rotated) return oauthError("invalid_grant", "Refresh token is invalid");
+      return tokenResponse(accessToken, nextRefreshToken, rotated.scopes);
     }
     return oauthError("unsupported_grant_type", "Only authorization_code and refresh_token are supported");
+  }
+
+  function tokenResponse(accessToken: string, refreshToken: string, scopes: readonly AssistantScope[]): Response {
+    return json({ access_token: accessToken, token_type: "Bearer", expires_in: config.accessTokenTtlSeconds, refresh_token: refreshToken, scope: scopes.join(" ") });
   }
 
   async function issueTokens(connection: ConnectionRecord, scopes: readonly AssistantScope[]): Promise<Response> {
@@ -182,7 +247,7 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
     const refreshExpiresAt = new Date(Date.now() + config.refreshTokenTtlSeconds * 1000);
     await store.createToken({ tokenHash: hashToken(accessToken), kind: "access", connectionId: connection.id, scopes: [...scopes], expiresAt: accessExpiresAt });
     await store.createToken({ tokenHash: hashToken(refreshToken), kind: "refresh", connectionId: connection.id, scopes: [...scopes], expiresAt: refreshExpiresAt });
-    return json({ access_token: accessToken, token_type: "Bearer", expires_in: config.accessTokenTtlSeconds, refresh_token: refreshToken, scope: scopes.join(" ") });
+    return tokenResponse(accessToken, refreshToken, scopes);
   }
 
   async function revoke(request: Request): Promise<Response> {
@@ -195,6 +260,8 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
   }
 
   async function proxyMcp(request: Request): Promise<Response> {
+    const startedAt = Date.now();
+    const requestId = (request.headers.get("x-request-id") ?? "").slice(0, 100) || randomUUID();
     const header = request.headers.get("authorization") ?? "";
     if (!header.startsWith("Bearer ")) return unauthorized();
     const rawToken = header.slice(7).trim();
@@ -209,8 +276,11 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
     try {
       accessToken = await tenantAccessToken(tenant, connection);
     } catch (cause) {
-      logger.error("gateway.tenant_token_failed", { tenantId: tenant.id, connectionId: connection.id, error: cause instanceof Error ? cause.message : "unknown" });
-      return unauthorized();
+      const failure = cause instanceof TenantTokenError ? cause.kind : "transient";
+      logger.error("gateway.tenant_token_failed", { tenantId: tenant.id, connectionId: connection.id, failure, error: cause instanceof Error ? cause.message : "unknown" });
+      if (failure === "transient") return json({ error: "temporarily_unavailable" }, 503, { "retry-after": String(cause instanceof TenantTokenError ? cause.retryAfterSeconds ?? 2 : 2) });
+      if (failure === "invalid_grant") return unauthorized();
+      return json({ error: "tenant_unavailable" }, 503);
     }
     const contentLength = Number(request.headers.get("content-length") ?? "0");
     if (Number.isFinite(contentLength) && contentLength > 65_536) return json({ error: "request_too_large" }, 413);
@@ -222,29 +292,39 @@ export function createGatewayHandler(config: GatewayConfig, store: GatewayStore,
       if (value) headers.set(name, value);
     }
     headers.set("authorization", `Bearer ${accessToken}`);
+    const deadline = AbortSignal.timeout(config.requestTimeoutMs);
     let upstream: Response;
     try {
       upstream = tenant.executionMode === "direct"
-        ? await directExecutor.execute(tenant, record.scopes, accessToken, decryptValue(tenant.executorClientSecretEncrypted ?? "", config.storageKey), request.method, headers, body)
-        : await fetchImpl(tenant.mcpUrl, { method: request.method, headers, body, redirect: "manual", signal: AbortSignal.timeout(config.requestTimeoutMs) });
+        ? await directExecutor.execute(tenant, record.scopes, accessToken, decryptValue(tenant.executorClientSecretEncrypted ?? "", config.storageKey), request.method, headers, body, deadline)
+        : await fetchImpl(tenant.mcpUrl, { method: request.method, headers, body, redirect: "manual", signal: deadline });
     } catch (cause) {
-      logger.error("gateway.mcp_execution_failed", { tenantId: tenant.id, connectionId: connection.id, mode: tenant.executionMode, error: cause instanceof Error ? cause.message : "unknown" });
+      logger.error("gateway.mcp_execution_failed", { tenantId: tenant.id, connectionId: connection.id, mode: tenant.executionMode, timeout: deadline.aborted, error: cause instanceof Error ? cause.message : "unknown" });
+      if (deadline.aborted) return json({ error: "upstream_timeout" }, 504, { "retry-after": "2" });
       return json({ error: "mcp_unavailable" }, 503);
     }
     const responseHeaders = new Headers();
     for (const [name, value] of upstream.headers) if (!["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "content-length", "content-encoding"].includes(name.toLowerCase())) responseHeaders.set(name, value);
     if (upstream.status === 401) responseHeaders.set("www-authenticate", challenge());
     responseHeaders.set("cache-control", "no-store");
+    logger.info("gateway.mcp_request", { requestId, tenantId: tenant.id, connectionId: connection.id, mode: tenant.executionMode, status: upstream.status, durationMs: Date.now() - startedAt });
     return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
   }
 
   async function tenantAccessToken(tenant: TenantRecord, connection: ConnectionRecord): Promise<string> {
     if (connection.tenantTokenExpiresAt > new Date(Date.now() + 30_000)) return decryptValue(connection.tenantAccessTokenEncrypted, config.storageKey);
-    if (!connection.tenantRefreshTokenEncrypted) throw new Error("tenant_refresh_token_missing");
-    const clientSecret = decryptValue(tenant.clientSecretEncrypted, config.storageKey);
-    const refreshed = await refreshTenantToken({ tenant, clientSecret, refreshToken: decryptValue(connection.tenantRefreshTokenEncrypted, config.storageKey), resource: tenant.mcpUrl, fetchImpl });
-    await store.updateConnectionTenantTokens(connection.id, encryptValue(refreshed.accessToken, config.storageKey), refreshed.refreshToken ? encryptValue(refreshed.refreshToken, config.storageKey) : null, refreshed.expiresAt);
-    return refreshed.accessToken;
+    return store.withConnectionLock(connection.id, async () => {
+      const latest = await store.getConnection(connection.id);
+      if (!latest || latest.revokedAt) throw new TenantTokenError("invalid_grant", "connection_revoked");
+      if (latest.tenantTokenExpiresAt > new Date(Date.now() + 30_000)) return decryptValue(latest.tenantAccessTokenEncrypted, config.storageKey);
+      if (!latest.tenantRefreshTokenEncrypted) throw new TenantTokenError("invalid_grant", "tenant_refresh_token_missing");
+      const clientSecret = decryptValue(tenant.clientSecretEncrypted, config.storageKey);
+      const refreshed = await refreshTenantToken({ tenant, clientSecret, refreshToken: decryptValue(latest.tenantRefreshTokenEncrypted, config.storageKey), resource: tenant.mcpUrl, fetchImpl });
+      if (refreshed.scopes.length && latest.scopes.some((scope) => !refreshed.scopes.includes(scope))) throw new TenantTokenError("invalid_grant", "tenant_scope_reduced");
+      await store.updateConnectionTenantTokens(latest.id, encryptValue(refreshed.accessToken, config.storageKey), refreshed.refreshToken ? encryptValue(refreshed.refreshToken, config.storageKey) : null, refreshed.expiresAt);
+      logger.info("gateway.tenant_token_refreshed", { tenantId: tenant.id, connectionId: latest.id, expiresAt: refreshed.expiresAt.toISOString(), rotatedRefreshToken: Boolean(refreshed.refreshToken) });
+      return refreshed.accessToken;
+    });
   }
 
   async function tenantFromCookie(request: Request): Promise<TenantRecord | undefined> {
@@ -281,7 +361,7 @@ function authMetadata(config: GatewayConfig) {
     response_types_supported: ["code"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: ["none"],
+    token_endpoint_auth_methods_supported: ["none", "client_secret_basic", "client_secret_post"],
     scopes_supported: config.allowedScopes,
     client_id_metadata_document_supported: false,
   };

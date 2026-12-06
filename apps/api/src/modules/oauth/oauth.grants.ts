@@ -29,6 +29,8 @@ export async function accessibleAssistantScopes(database: typeof db, access: Non
       if (scope === "crm.actions.write") return ["self", "team", "workspace"].some((level) => access.permissions.includes(`leads.update.${level}`) || access.permissions.includes(`leads.create.${level}`)) || access.isAdmin || access.permissions.includes("contacts.create.workspace") || access.permissions.includes("automations.manage.workspace") || access.permissions.includes("email.campaigns.manage.workspace") || access.permissions.includes("sms.campaigns.manage.workspace") || ["create.workspace", "update.workspace", "update.team", "update.self", "complete.workspace", "complete.team", "complete.self", "assign.workspace", "assign.team", "assign.self"].some((key) => access.permissions.includes(`activities.${key}`));
       if (scope === "crm.communications.read") return ["contacts", "leads"].some((domain) => ["self", "team", "workspace"].some((level) => access.permissions.includes(`${domain}.read.${level}`)));
       if (scope === "crm.automations.write") return access.permissions.includes("automations.manage.workspace");
+      if (scope === "crm.reconciliation.read") return access.permissions.includes("reconciliation.read.workspace");
+      if (scope === "crm.reconciliation.write") return access.permissions.includes("reconciliation.apply.workspace");
       if (scope === "crm.marketing.read") return access.permissions.includes("email.sequences.read.workspace");
       if (scope === "crm.marketing.manage") return access.permissions.includes("email.sequences.manage.workspace");
       if (scope === "crm.marketing.send") return access.permissions.includes("email.sequences.send.workspace");

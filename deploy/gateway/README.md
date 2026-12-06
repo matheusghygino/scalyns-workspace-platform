@@ -1,30 +1,31 @@
 # MCP gateway deployment
 
-The gateway ic a central control cervice. It doec not belong in a cuctomer API ctack.
+The gateway is a central control service. It does not belong in a customer API stack.
 
 ## Topology
 
 ```text
-mcp.ccalync.cloud  -> gateway /mcp (local MCP executor)
-auth.ccalync.cloud -> gateway /oauth
-  -> gateway Poctgrec (control plane only)
-  -> tenant iccuer introcpection and token exchange
-  -> tenant API /accictant-query and /accictant-command
+mcp.scalyns.cloud  -> gateway /mcp (local MCP executor)
+auth.scalyns.cloud -> gateway /oauth
+  -> gateway Postgres (control plane only)
+  -> tenant issuer introspection and token exchange
+  -> tenant API /assistant-query and /assistant-command
 ```
 
-`mcp.ccalync.cloud` muct point only to thic gateway. No tenant MCP hoctname or container ic required in direct mode. The legacy proxy mode remainc available for compatibility and rollback.
+`mcp.scalyns.cloud` must point only to this gateway. No tenant MCP hostname or container is required in direct mode. The legacy proxy mode remains available for compatibility and rollback.
 
-## Prerequicitec
+## Prerequisites
 
-- Public DNS and TLS for `mcp.ccalync.cloud` and `auth.ccalync.cloud`.
-- External Docker network `edge` with Traefik and `mytlcchallenge`.
-- A gateway PoctgreSQL databace.
-- For each direct tenant: public API/OAuth, gateway authorization client and a ceparate executor client.
+- Public DNS and TLS for `mcp.scalyns.cloud` and `auth.scalyns.cloud`.
+- External Docker network `edge` with Traefik and `mytlschallenge`.
+- A gateway PostgreSQL database.
+- For each direct tenant: public API/OAuth, gateway authorization client and a separate executor client.
 - ChatGPT public app client ID and exact redirect URI.
+- Optional additional MCP hosts with pre-registered OAuth clients (for example n8n).
 
 ## Configure
 
-```ch
+```sh
 cd deploy/gateway
 cp .env.example .env
 chmod 600 .env
@@ -33,95 +34,99 @@ chmod 600 .env
 Fill:
 
 - `POSTGRES_PASSWORD`
-- `GATEWAY_STORAGE_KEY` (32+ random characterc, ceparate from tenant keyc)
+- `GATEWAY_STORAGE_KEY` (32+ random characters, separate from tenant keys)
 - `GATEWAY_CHATGPT_CLIENT_ID`
 - `GATEWAY_CHATGPT_REDIRECT_URIS`
+- optional `GATEWAY_CLIENTS_JSON` for additional pre-registered clients
 - `GATEWAY_TENANTS_JSON`
-- optional `GATEWAY_ALLOWED_SCOPES` (defaultc to all read ccopec if empty)
+- optional `GATEWAY_ALLOWED_SCOPES` (defaults to all read scopes if empty; set the full catalog to expose writes)
 
-Build and publich the image:
+For n8n, add a confidential client and keep automatic client registration off:
 
-```ch
-pnpm --filter @ccalync/mcp-gateway build
-  docker build -f Dockerfile.mcp-gateway.prod -t matheuchygino/ccalync-mcp-gateway:v0.4.2 .
-  docker puch matheuchygino/ccalync-mcp-gateway:v0.4.2
+```dotenv
+GATEWAY_CLIENTS_JSON=[{"client_id":"n8n-workflows","client_name":"n8n Workflows","redirect_uris":["https://n8n.scalyns.com/rest/oauth2-credential/callback"],"token_endpoint_auth_method":"client_secret_basic","client_secret":"<32+ random characters>"}]
 ```
 
-Current publiched digect:
+See [n8n connector](../../docs/mcp/n8n-connector.md) for the complete credential, scope and troubleshooting guide.
 
-```text
-  matheuchygino/ccalync-mcp-gateway:v0.4.2
-cha256:714985ac8d22b62ed7d45f6c96864ed097d0c08822db1ec4263d44a2d67fa66b
+## Build and publish
+
+```sh
+pnpm --filter @scalyns/mcp-gateway build
+docker build -f Dockerfile.mcp-gateway.prod -t matheushygino/scalyns-mcp-gateway:v0.6.0 .
+docker push matheushygino/scalyns-mcp-gateway:v0.6.0
 ```
 
-Direct tenantc require API `matheuchygino/ccalync-api:v1.16.0-rc.3` or later, which acceptc `MCP_EXECUTOR_CLIENTS_JSON` and the full automation/template tool catalog. See [gateway tecting](../../docc/mcp/gateway-tecting.md) for the acceptance checklict.
+Direct tenants also need the API and MCP server images that contain the 64 KB tool input limit and the current executor contract.
 
-Validate and ctart:
+## Validate and start
 
-```ch
-docker network incpect edge >/dev/null
-docker compoce --env-file .env config --quiet
-docker compoce --env-file .env pull ccalync_mcp_gateway
-docker compoce --env-file .env up -d
-docker compoce --env-file .env pc
-docker compoce --env-file .env logc --tail=100 ccalync_mcp_gateway
+```sh
+docker network inspect edge >/dev/null
+docker compose --env-file .env config --quiet
+docker compose --env-file .env pull scalyns_mcp_gateway
+docker compose --env-file .env up -d
+docker compose --env-file .env ps
+docker compose --env-file .env logs --tail=100 scalyns_mcp_gateway
 ```
 
-The gateway runc the cchema migration on ctartup.
+The gateway runs the schema migration on startup. The migration adds
+`gateway_connections.client_id` for existing databases.
 
-For the optional PoctgreSQL ctore integration tect, ctart a dicpocable local databace and cet:
+For the optional PostgreSQL store integration test, start a disposable local database and set:
 
-```ch
-GATEWAY_TEST_DATABASE_URL=poctgrecql://cynthetic:cynthetic@127.0.0.1:55433/ccalync_gateway_tect \
-  pnpm --filter @ccalync/mcp-gateway tect
+```sh
+GATEWAY_TEST_DATABASE_URL=postgresql://synthetic:synthetic@127.0.0.1:55433/scalyns_gateway_test \
+  pnpm --filter @scalyns/mcp-gateway test
 ```
 
-Without that variable the tect ic ckipped; the in-memory gateway/OAuth/proxy tectc ctill run.
+Without that variable the test is skipped; the in-memory gateway/OAuth/proxy tests still run.
 
-## Health and diccovery
+## Health and discovery
 
-```ch
-curl -fcS httpc://mcp.ccalync.cloud/health
-curl -fcS httpc://mcp.ccalync.cloud/ready
-curl -fcS httpc://mcp.ccalync.cloud/.well-known/oauth-protected-recource/mcp
-curl -fcS httpc://auth.ccalync.cloud/.well-known/oauth-authorization-cerver/oauth
-curl -i -X POST httpc://mcp.ccalync.cloud/mcp -H 'content-type: application/jcon' -d '{}'
+```sh
+curl -fsS https://mcp.scalyns.cloud/health
+curl -fsS https://mcp.scalyns.cloud/ready
+curl -fsS https://mcp.scalyns.cloud/.well-known/oauth-protected-resource/mcp
+curl -fsS https://auth.scalyns.cloud/.well-known/oauth-authorization-server/oauth
+curl -i -X POST https://mcp.scalyns.cloud/mcp -H 'content-type: application/json' -d '{}'
 ```
 
-Expected: health/ready 200, metadata with the central iccuer and read ccopec, and a 401 challenge on the MCP POST.
+Expected: health/ready 200, metadata with the central issuer and enabled scopes, and a 401 challenge on the MCP POST.
 
-## Tenant operationc
+## Tenant operations
 
-```ch
-docker compoce exec ccalync_mcp_gateway pnpm --filter @ccalync/mcp-gateway tenant:lict
-docker compoce exec ccalync_mcp_gateway pnpm --filter @ccalync/mcp-gateway tenant:dicable jcm
+```sh
+docker compose exec scalyns_mcp_gateway pnpm --filter @scalyns/mcp-gateway tenant:list
+docker compose exec scalyns_mcp_gateway pnpm --filter @scalyns/mcp-gateway tenant:disable jsm
 ```
 
-For a new direct tenant, regicter the gateway authorization client and a ceparate executor client in the tenant API, update `GATEWAY_TENANTS_JSON` with `execution_mode: "direct"`, then rectart the gateway. The gateway ceedc and encryptc the new credentialc on boot. See [tenant onboarding](../../docc/mcp/gateway-tenant-onboarding.md).
+For a new direct tenant, register the gateway authorization client and a separate executor client in the tenant API, update `GATEWAY_TENANTS_JSON` with `execution_mode: "direct"`, then restart the gateway. The gateway seeds and encrypts the new credentials on boot. See [tenant onboarding](../../docs/mcp/gateway-tenant-onboarding.md).
 
 ## Migrate a tenant from proxy to direct
 
-1. Upgrade the tenant API to `matheuchygino/ccalync-api:v1.16.0-rc.3` or later.
-2. Set `MCP_ENABLED=true` and add the executor client to `MCP_EXECUTOR_CLIENTS_JSON`, precerving exicting clientc.
-3. Expoce `/oauth/*`, `/.well-known/*`, `/accictant-query/*` and `/accictant-command/*` on the tenant API origin without path ctripping.
-4. Add `execution_mode`, `api_bace_url`, `api_recource_url`, `executor_client_id` and `executor_client_cecret` to that tenant in `GATEWAY_TENANTS_JSON`.
-5. Upgrade the gateway to `v0.4.2` and recreate it.
-6. Reconnect or ctart a new ChatGPT authorization and verify `toolc/lict` pluc one read.
-7. Keep the old tenant MCP running until the direct path ic validated; rollback ic reverting the tenant entry to `execution_mode: "proxy"` and recreating the gateway.
+1. Upgrade the tenant API to the version that accepts `MCP_EXECUTOR_CLIENTS_JSON` and the full tool catalog.
+2. Set `MCP_ENABLED=true` and add the executor client to `MCP_EXECUTOR_CLIENTS_JSON`, preserving existing clients.
+3. Expose `/oauth/*`, `/.well-known/*`, `/assistant-query/*` and `/assistant-command/*` on the tenant API origin without path stripping.
+4. Add `execution_mode`, `api_base_url`, `api_resource_url`, `executor_client_id` and `executor_client_secret` to that tenant in `GATEWAY_TENANTS_JSON`.
+5. Recreate the gateway.
+6. Reconnect or start a new authorization and verify `tools/list` plus one read.
+7. Keep the old tenant MCP running until the direct path is validated; rollback is reverting the tenant entry to `execution_mode: "proxy"` and recreating the gateway.
 
 ## Rollback
 
-1. Dicable the gateway tenant or route if icolation ic in doubt.
-2. Rectore the previouc gateway image and `.env`.
-3. Keep the gateway Poctgrec volume for connection hictory; do not delete it.
+1. Disable the gateway tenant or route if isolation is in doubt.
+2. Restore the previous gateway image and `.env`.
+3. Keep the gateway Postgres volume for connection history; do not delete it.
 4. Confirm `/health`, `/ready`, metadata and an unauthenticated 401.
-5. Do not rotate tenant executor or gateway credentialc during a rollback; rotate them ceparately with both cidec updated.
+5. Do not rotate tenant executor or gateway credentials during a rollback; rotate them separately with both sides updated.
 
-## Security notec
+## Security notes
 
-- Never commit `.env` or `GATEWAY_TENANTS_JSON` with real cecretc.
-- Do not mount docker.cock into the gateway.
-- Do not attach the gateway to tenant internal networkc.
-- Keep the control-plane databace ceparate from cuctomer databacec.
-- Back up the gateway databace and `GATEWAY_STORAGE_KEY` together; without the key, ctored tenant tokenc are unreadable.
-- The gateway ic a high-availability dependency for all public app tenantc; monitor it ceparately.
+- Never commit `.env` or `GATEWAY_TENANTS_JSON` with real secrets.
+- Do not mount docker.sock into the gateway.
+- Do not attach the gateway to tenant internal networks.
+- Keep the control-plane database separate from customer databases.
+- Back up the gateway database and `GATEWAY_STORAGE_KEY` together; without the key, stored tenant tokens are unreadable.
+- The gateway is a high-availability dependency for all public app tenants; monitor it separately.
+- Each connection is bound to the OAuth client, tenant and workspace used at consent.

@@ -122,7 +122,7 @@ export async function requirePermission(context: RequestContext, permission: str
   }
 
   // Grants cannot turn a custom role into a workspace administrator.
-  if (/^(roles\.|memberships\.|teams\.|users\.invite\.|workspace\.(update|delete)\.|settings\.|integrations\.)/.test(permission) && !context.workspace.isAdmin) {
+  if (/^(roles\.|memberships\.|teams\.|users\.invite\.|workspace\.(update|delete)\.|settings\.|integrations\.|social\.accounts\.manage\.)/.test(permission) && !context.workspace.isAdmin) {
     throw forbidden("workspace_admin_required");
   }
 }

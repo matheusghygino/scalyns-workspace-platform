@@ -37,6 +37,10 @@ docs/apps/crm/           -> CRM-specific docs
   senders, per-segment limits and opt-out/suppression management. Scheduled SMS campaigns and the queue
   are processed by the worker (`/internal/jobs/sms-queue`); STOP/SAIR replies are recorded as opt-outs
   when campaign replies are synced.
+- Social media workspace with multi-client Instagram and Facebook Page accounts, draft/approval workflow,
+  scheduling, publishing, unified comments/reviews inbox and per-account health. The worker processes
+  `/internal/jobs/social-publish-queue` and `/internal/jobs/social-sync-queue`; setup and Meta App Review
+  steps are documented in [social-media.md](social-media.md).
 - Dashboard and analytics widgets.
 - Dashboards workspace with shared and personal dashboards, templates, edit mode (add/resize/reorder
   widgets), real sales/operations KPIs, verifiable attention points, data drill-down and structured PDF
@@ -72,6 +76,7 @@ docs/apps/crm/           -> CRM-specific docs
 - Product history and roadmap: `docs/product/crm-history-and-roadmap.md`
 - Automation MVP notes: `docs/product/06-automation-mvp-plan.md`
 - JSM Slack integration plan: `docs/apps/crm/slack-integration-plan.md`
+- Social media module: [social-media.md](social-media.md)
 
 ## Standalone Deploy
 

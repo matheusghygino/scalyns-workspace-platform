@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { contacts, leads, organizations, workspaces, type db } from "@scalyns/db";
+import { contacts, crmServices, leads, organizations, workspaces, type db } from "@scalyns/db";
 
 import { createAuditLog } from "../audit/audit.repository.js";
 import { emitAutomationEvent, type AutomationOrigin } from "../automations/automation.events.js";
 import { runLeadMovedAutomations } from "../automations/automation.service.js";
 import { notifySlackLeadWon } from "../slack/slack.notifications.js";
-import { badRequest, forbidden, notFound } from "../../shared/http/errors.js";
+import { badRequest, conflict, forbidden, notFound } from "../../shared/http/errors.js";
 import { assertWorkspaceAdmin } from "../../shared/rbac/admin-access.js";
 import { prepareContainerAudience, resourceAuditMetadata, type AudienceInput } from "../../shared/rbac/container-access.js";
 import { assertResourceAssignee, canReadResource, legacyVisibleOwnerIds, resolveResourceAccess, type ResourceAccess, type ResourceVisibility } from "../../shared/rbac/resource-access.js";
@@ -15,8 +15,8 @@ import type { LeadListFilters } from "./pipeline.repository.js";
 import { statusForPipelineStage } from "./pipeline.lifecycle.js";
 import { recordAcquisitionRequest } from "../acquisition/acquisition-cycle.service.js";
 import {
-  archiveLeadNoteRecord, archiveLeadRecord, archiveLeadSourceRecord, archivePipelineLeads, archivePipelineRecord, archiveStageRecord, clearDefaultPipeline, countLeads, createLeadNoteRecord, createLeadRecord, createLeadSourceRecord, createLeadStageMovement, createPipelineRecord, createStageRecord, findLeadById,
-  findLeadNoteById, findLeadSources, findLeadTags, findLeads, findPipelineById, findPipelines, findStageById, findStageLeadsCount, findStages, replaceLeadContactLinks, replaceLeadTags, summarizeLeads, updateLeadSourceRecord,
+  archiveLeadNoteRecord, archiveLeadRecord, archiveLeadSourceRecord, archivePipelineLeads, archivePipelineRecord, archiveStageRecord, clearDefaultPipeline, countLeads, createLeadNoteRecord, createLeadRecord, createLeadSourceRecord, createLeadStageMovement, createPipelineRecord, createStageRecord, findArchivedLeadRecord, findLeadById,
+  findLeadNoteById, findLeadSources, findLeadTags, findLeads, findPipelineById, findPipelines, findStageById, findStageLeadsCount, findStages, replaceLeadContactLinks, replaceLeadTags, restoreLeadRecord, summarizeLeads, updateLeadSourceRecord,
   createPipelineTagRecord, updatePipelineTagRecord, archivePipelineTagRecord,
   updateLeadNoteRecord, updateLeadRecord, updatePipelineRecord, updateStageRecord,
 } from "./pipeline.repository.js";
@@ -389,6 +389,7 @@ export async function moveLead(database: typeof db, leadId: string, input: { los
     lostReason: newStage.type === "lost" ? input.lostReason : null as unknown as string | undefined,
     stageId: input.stageId,
     pipelineId: destination.id,
+    stageEnteredAt: options.occurredAt ?? new Date(),
     status: newStatus,
     ...(portfolio && existing.recordKind === "opportunity" ? { recordKind: "customer" as const } : {}),
     ...(commercial ? {
@@ -456,13 +457,70 @@ export async function moveLead(database: typeof db, leadId: string, input: { los
   return automatedLead ?? lead;
 }
 
-export async function archiveLead(database: typeof db, leadId: string, actor: { membershipId: string; scope: Scope; userId: string; workspaceId: string }) {
-  const { access, pipeline } = await leadForAction(database, actor, leadId, "archive");
+export async function assertLeadArchivable(database: typeof db, lead: typeof leads.$inferSelect) {
+  if (lead.recordKind !== "opportunity") throw conflict("lead_customer_archive_blocked");
+  const [scheduled] = await database.select({ id: crmServices.id }).from(crmServices).where(and(
+    eq(crmServices.workspaceId, lead.workspaceId),
+    eq(crmServices.leadId, lead.id),
+    eq(crmServices.status, "scheduled"),
+  )).limit(1);
+  if (scheduled) throw conflict("lead_active_service_archive_blocked");
+}
+
+export async function archiveLead(database: typeof db, leadId: string, actor: { membershipId: string; scope: Scope; userId: string; workspaceId: string }, options: { expectedUpdatedAt?: string; reason?: string } = {}) {
+  const { access, pipeline, lead } = await leadForAction(database, actor, leadId, "archive");
+  if (options.expectedUpdatedAt && lead.updatedAt.toISOString() !== options.expectedUpdatedAt) throw conflict("lead_version_changed");
+  await assertLeadArchivable(database, lead);
 
   const result = await archiveLeadRecord(database, actor.workspaceId, leadId);
   if (!result) throw notFound("lead_not_found");
 
-  await createAuditLog(database, { action: "lead.archive", actorMembershipId: actor.membershipId, actorUserId: actor.userId, metadata: resourceAuditMetadata(access, pipeline), resourceId: leadId, resourceType: "lead", workspaceId: actor.workspaceId });
+  await createAuditLog(database, { action: "lead.archive", actorMembershipId: actor.membershipId, actorUserId: actor.userId, metadata: { ...resourceAuditMetadata(access, pipeline), reason: options.reason ?? null }, resourceId: leadId, resourceType: "lead", workspaceId: actor.workspaceId });
+  return result;
+}
+
+export async function restoreLead(database: typeof db, leadId: string, actor: { membershipId: string; scope: Scope; userId: string; workspaceId: string }, options: { reason?: string } = {}) {
+  const access = await resolveResourceAccess(database, actor.workspaceId, actor.membershipId);
+  const lead = await findArchivedLeadRecord(database, actor.workspaceId, leadId);
+  if (!lead) throw notFound("lead_not_found");
+  const pipeline = await readablePipeline(database, access, lead.pipelineId);
+  if (!canActOnResource(access, "leads", "archive", pipeline, lead.ownerMembershipId)) throw forbidden("permission_denied");
+  if (!lead.archivedAt) return lead;
+  const restored = await restoreLeadRecord(database, actor.workspaceId, leadId);
+  if (!restored) throw notFound("lead_not_found");
+  await createAuditLog(database, { action: "lead.restore", actorMembershipId: actor.membershipId, actorUserId: actor.userId, metadata: { ...resourceAuditMetadata(access, pipeline), reason: options.reason ?? null }, resourceId: leadId, resourceType: "lead", workspaceId: actor.workspaceId });
+  return restored;
+}
+
+export async function previewLeadArchiveBatch(database: typeof db, workspaceId: string, membershipId: string, items: Array<{ leadId: string; expectedUpdatedAt?: string }>) {
+  const results: Array<{ leadId: string; eligible: boolean; reason?: string; title?: string; recordKind?: string }> = [];
+  for (const item of items) {
+    try {
+      const { lead } = await leadForAction(database, { workspaceId, membershipId }, item.leadId, "archive");
+      if (item.expectedUpdatedAt && lead.updatedAt.toISOString() !== item.expectedUpdatedAt) {
+        results.push({ leadId: item.leadId, eligible: false, reason: "lead_version_changed", title: lead.title, recordKind: lead.recordKind });
+        continue;
+      }
+      await assertLeadArchivable(database, lead);
+      results.push({ leadId: item.leadId, eligible: true, title: lead.title, recordKind: lead.recordKind });
+    } catch (error) {
+      results.push({ leadId: item.leadId, eligible: false, reason: error instanceof Error ? error.message : "lead_archive_blocked" });
+    }
+  }
+  return { items: results, eligible: results.filter((row) => row.eligible).length, blocked: results.filter((row) => !row.eligible).length };
+}
+
+export async function archiveLeadBatch(database: typeof db, actor: { membershipId: string; scope: Scope; userId: string; workspaceId: string }, items: Array<{ leadId: string; expectedUpdatedAt?: string }>, reason: string) {
+  const results: Array<{ leadId: string; archived: boolean; reason?: string; title?: string }> = [];
+  for (const item of items) {
+    try {
+      const lead = await archiveLead(database, item.leadId, actor, { expectedUpdatedAt: item.expectedUpdatedAt, reason });
+      results.push({ leadId: item.leadId, archived: true, title: lead?.title });
+    } catch (error) {
+      results.push({ leadId: item.leadId, archived: false, reason: error instanceof Error ? error.message : "lead_archive_failed" });
+    }
+  }
+  return { requested: items.length, archived: results.filter((row) => row.archived).length, failed: results.filter((row) => !row.archived).length, results };
 }
 
 export async function createLeadNote(database: typeof db, leadId: string, input: { body: string }, actor: { membershipId: string; scope: Scope; userId: string; workspaceId: string }) {

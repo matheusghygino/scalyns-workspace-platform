@@ -73,13 +73,14 @@ export async function assignActivity(database: typeof db, activityId: string, in
   });
 }
 
-export async function completeActivity(database: typeof db, activityId: string, actor: ScopedActor) { return transition(database, activityId, actor, "completed"); }
-export async function cancelActivity(database: typeof db, activityId: string, actor: ScopedActor) { return transition(database, activityId, actor, "canceled"); }
-export async function reopenActivity(database: typeof db, activityId: string, actor: ScopedActor) { return transition(database, activityId, actor, "pending"); }
-export async function archiveActivity(database: typeof db, activityId: string, actor: ScopedActor) { await transition(database, activityId, actor, "archived"); }
+export async function completeActivity(database: typeof db, activityId: string, actor: ScopedActor, options: { expectedVersion?: number } = {}) { return transition(database, activityId, actor, "completed", options); }
+export async function cancelActivity(database: typeof db, activityId: string, actor: ScopedActor, options: { expectedVersion?: number } = {}) { return transition(database, activityId, actor, "canceled", options); }
+export async function reopenActivity(database: typeof db, activityId: string, actor: ScopedActor, options: { expectedVersion?: number } = {}) { return transition(database, activityId, actor, "pending", options); }
+export async function archiveActivity(database: typeof db, activityId: string, actor: ScopedActor, options: { expectedVersion?: number } = {}) { await transition(database, activityId, actor, "archived", options); }
 
-async function transition(database: typeof db, activityId: string, actor: ScopedActor, status: string) {
+async function transition(database: typeof db, activityId: string, actor: ScopedActor, status: string, options: { expectedVersion?: number } = {}) {
   return mutate(database, activityId, actor, status === "archived" ? "delete" : "complete", async (database, current) => {
+    if (options.expectedVersion && current.version !== options.expectedVersion) throw conflict("activity_version_changed");
     if (current.status === status) return current;
     const updated = await updateActivityRecord(database, actor.workspaceId, activityId, { status, archivedAt: status === "archived" ? new Date() : null, completedAt: status === "completed" ? new Date() : null, completedByMembershipId: status === "completed" ? actor.membershipId : null, updatedByMembershipId: actor.membershipId });
     if (!updated) throw notFound("activity_not_found"); return updated;

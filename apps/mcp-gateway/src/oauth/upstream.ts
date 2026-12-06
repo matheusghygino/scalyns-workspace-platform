@@ -2,6 +2,14 @@ import type { AssistantScope } from "@scalyns/api-contracts";
 import type { TenantRecord } from "../store/types.js";
 
 export type FetchLike = typeof fetch;
+export type TenantTokenFailure = "transient" | "invalid_grant" | "configuration";
+
+export class TenantTokenError extends Error {
+  constructor(readonly kind: TenantTokenFailure, readonly code: string, readonly retryAfterSeconds?: number) {
+    super(code);
+    this.name = "TenantTokenError";
+  }
+}
 
 export interface TenantToken {
   accessToken: string;
@@ -65,19 +73,33 @@ export async function refreshTenantToken(input: {
 }
 
 async function requestTenantToken(tenant: TenantRecord, clientSecret: string, params: Record<string, string>, fetchImpl: FetchLike = fetch): Promise<TenantToken> {
-  const response = await fetchImpl(`${tenant.issuer.replace(/\/$/, "")}/token`, {
-    method: "POST",
-    headers: {
-      authorization: `Basic ${Buffer.from(`${tenant.clientId}:${clientSecret}`).toString("base64")}`,
-      "content-type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams(params),
-    redirect: "error",
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) throw new Error(`tenant_token_${response.status}`);
-  const body = await response.json().catch(() => null) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; scope?: unknown } | null;
-  if (!body || typeof body.access_token !== "string" || body.access_token.length < 20 || body.access_token.length > 4096) throw new Error("tenant_token_invalid");
+  let response: Response;
+  try {
+    response = await fetchImpl(`${tenant.issuer.replace(/\/$/, "")}/token`, {
+      method: "POST",
+      headers: {
+        authorization: `Basic ${Buffer.from(`${tenant.clientId}:${clientSecret}`).toString("base64")}`,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams(params),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch {
+    throw new TenantTokenError("transient", "tenant_token_network_error");
+  }
+  const body = await response.json().catch(() => null) as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown; scope?: unknown; error?: unknown } | null;
+  if (!response.ok) {
+    const oauthCode = typeof body?.error === "string" ? body.error : "";
+    if (response.status === 429 || response.status >= 500) {
+      const retryAfter = Number(response.headers.get("retry-after"));
+      throw new TenantTokenError("transient", `tenant_token_${response.status}`, Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(60, retryAfter) : undefined);
+    }
+    if (response.status === 400 && oauthCode === "invalid_grant") throw new TenantTokenError("invalid_grant", "tenant_refresh_rejected");
+    if (response.status === 400 && oauthCode === "invalid_request") throw new TenantTokenError("invalid_grant", "tenant_refresh_invalid");
+    throw new TenantTokenError("configuration", `tenant_token_${response.status}`);
+  }
+  if (!body || typeof body.access_token !== "string" || body.access_token.length < 20 || body.access_token.length > 4096) throw new TenantTokenError("transient", "tenant_token_invalid");
   const expiresIn = typeof body.expires_in === "number" && body.expires_in > 0 ? body.expires_in : 300;
   const scopes = typeof body.scope === "string" ? body.scope.split(" ").filter(Boolean) as AssistantScope[] : [];
   return { accessToken: body.access_token, refreshToken: typeof body.refresh_token === "string" ? body.refresh_token : null, expiresAt: new Date(Date.now() + expiresIn * 1000), scopes };

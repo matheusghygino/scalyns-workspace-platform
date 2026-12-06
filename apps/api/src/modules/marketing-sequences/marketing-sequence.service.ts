@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, count, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import {
   communicationMessages,
   contactEmailPreferences,
@@ -29,7 +29,8 @@ import {
   postalTimestamp,
   smtpConfig,
 } from "../email/email.service.js";
-import { getLead } from "../pipelines/pipeline.service.js";
+import { getLead, moveLead } from "../pipelines/pipeline.service.js";
+import { findStageById } from "../pipelines/pipeline.repository.js";
 import * as repo from "./marketing-sequence.repository.js";
 import type { SequenceRow, SequenceStepRow } from "./marketing-sequence.repository.js";
 import { addCalendarDaysAt, dayKey, localDaysBetween, nextLocalDayAt } from "./marketing-sequence.time.js";
@@ -756,4 +757,67 @@ export async function retryMarketingDelivery(database: typeof db, deliveryId: st
   });
   await audit(database, actor, "marketing_delivery.retry", sequence, { deliveryId: delivery.id, enrollmentId: enrollment.id });
   return repo.getDelivery(database, actor.workspaceId, delivery.id);
+}
+export async function moveStageLeadsIntoSequence(database: typeof db, sequenceId: string, input: { dryRun: boolean; limit: number; sourcePipelineId: string; sourceStageId: string; targetPipelineId: string; targetStageId: string }, actor: Actor) {
+  if (actor.permissions && (!actor.permissions.includes("email.sequences.send.workspace") || !actor.permissions.includes("leads.move.workspace"))) throw forbidden("permission_denied");
+  const sequence = await sequenceWithSteps(database, actor.workspaceId, sequenceId);
+  if (!sequence) throw notFound("marketing_sequence_not_found");
+  if (sequence.status !== "active") throw conflict("marketing_sequence_not_active");
+  const sourceStage = await findStageById(database, actor.workspaceId, input.sourceStageId);
+  const targetStage = await findStageById(database, actor.workspaceId, input.targetStageId);
+  if (!sourceStage || sourceStage.pipelineId !== input.sourcePipelineId) throw notFound("source_stage_not_found");
+  if (!targetStage || targetStage.pipelineId !== input.targetPipelineId) throw notFound("target_stage_not_found");
+  if (sourceStage.id === targetStage.id) throw badRequest("marketing_bulk_target_same_stage");
+  const batchId = randomUUID();
+  const candidates = await database.select({ id: leads.id, stageEnteredAt: leads.stageEnteredAt, title: leads.title }).from(leads).where(and(
+    eq(leads.workspaceId, actor.workspaceId),
+    eq(leads.pipelineId, input.sourcePipelineId),
+    eq(leads.stageId, input.sourceStageId),
+    isNull(leads.archivedAt),
+  )).orderBy(asc(leads.stageEnteredAt)).limit(input.limit);
+  const now = new Date();
+  if (input.dryRun) {
+    return {
+      batchId,
+      dryRun: true,
+      source: { pipelineId: input.sourcePipelineId, stageId: input.sourceStageId },
+      target: { pipelineId: input.targetPipelineId, stageId: input.targetStageId },
+      total: candidates.length,
+      candidates: candidates.map((lead) => ({ daysInSourceStage: Math.floor((now.getTime() - lead.stageEnteredAt.getTime()) / 86_400_000), leadId: lead.id, stageEnteredAt: lead.stageEnteredAt, title: lead.title })),
+    };
+  }
+  const results = [] as Array<{ enrolled: boolean; leadId: string; moved: boolean; reason: string | null }>;
+  for (const lead of candidates) {
+    let moved = false;
+    try {
+      await moveLead(database, lead.id, { pipelineId: input.targetPipelineId, stageId: input.targetStageId }, { ...actor, scope: "workspace" }, {
+        emitAutomationEvents: false,
+        runPostMoveEffects: false,
+        auditMetadata: { bulkMoveBatchId: batchId, sourceStageId: input.sourceStageId, targetStageId: input.targetStageId },
+      });
+      moved = true;
+      await enrollLeadInSequence(database, sequenceId, { enteredAt: lead.stageEnteredAt.toISOString(), leadId: lead.id }, actor);
+      results.push({ enrolled: true, leadId: lead.id, moved, reason: null });
+    } catch (error) {
+      results.push({ enrolled: false, leadId: lead.id, moved, reason: error instanceof Error ? error.message : "failed" });
+    }
+  }
+  await audit(database, actor, "marketing_sequence.bulk_move_enroll", sequence, {
+    batchId,
+    failed: results.filter((row) => !row.enrolled).length,
+    moved: results.filter((row) => row.moved).length,
+    sourceStageId: input.sourceStageId,
+    targetStageId: input.targetStageId,
+    total: candidates.length,
+  });
+  return {
+    batchId,
+    dryRun: false,
+    source: { pipelineId: input.sourcePipelineId, stageId: input.sourceStageId },
+    target: { pipelineId: input.targetPipelineId, stageId: input.targetStageId },
+    total: candidates.length,
+    moved: results.filter((row) => row.moved).length,
+    enrolled: results.filter((row) => row.enrolled).length,
+    results,
+  };
 }

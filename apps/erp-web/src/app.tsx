@@ -36,6 +36,7 @@ export function App() {
   const [actionError, setActionError] = useState(false);
   const [demoInstallation, setDemoInstallation] = useState({ enabled: false, sessionMinutes: 60 });
   const [invitationToken] = useState(() => new URLSearchParams(window.location.search).get("invitation"));
+  const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get("reset"));
   const platformUrl = platformReturnUrl(getPublicConfig("platformUrl", import.meta.env.VITE_PLATFORM_URL), window.location.origin, import.meta.env.DEV, context?.workspace.id ?? location.workspaceId);
 
   useEffect(() => {
@@ -126,6 +127,16 @@ export function App() {
   }
 
   const preferences = (compact = false, inline = false) => <AppearanceControls compact={compact} inline={inline} locale={locale} onLocaleChange={setLocale} labels={{ appearance: text("Appearance", "Aparência"), language: t("common.language"), light: text("Light", "Claro"), dark: text("Dark", "Escuro"), system: text("System", "Sistema") }} />;
+
+  if (resetToken) return <ErpResetPassword preferences={preferences(false, true)} token={resetToken} onDone={() => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("reset");
+    window.history.replaceState(null, "", url);
+    setResetToken(null);
+    setContext(null);
+    setStoredWorkspaceId("");
+    setAttempt((value) => value + 1);
+  }} />;
 
   if (status === "anonymous") return invitationToken
     ? <ErpInvitationAccept preferences={preferences(false, true)} token={invitationToken} onAccepted={(workspaceId) => {
@@ -246,21 +257,84 @@ function ErpInvitationAccept(props: { preferences: ReactNode; token: string; onA
   </main>;
 }
 
+function ErpResetPassword({ onDone, preferences, token }: { onDone: () => void; preferences: ReactNode; token: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  const lock = useRef(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (lock.current) return;
+    const data = new FormData(event.currentTarget);
+    const password = String(data.get("password") ?? "");
+    const confirmation = String(data.get("confirmPassword") ?? "");
+    if (password !== confirmation) { setError(text("The passwords do not match.", "As senhas não coincidem.")); return; }
+    lock.current = true; setBusy(true); setError("");
+    try {
+      const response = await fetchJson("/auth/reset-password", { method: "POST", body: { password, token } });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({})) as { message?: string; error?: string };
+        const code = payload.message ?? payload.error;
+        setError(code === "invalid_reset_token"
+          ? text("This reset link is invalid, expired or already used. Request a new link.", "Este link de redefinição é inválido, expirou ou já foi utilizado. Solicite um novo link.")
+          : text("Could not reset the password. Try again later.", "Não foi possível redefinir a senha. Tente novamente mais tarde."));
+        return;
+      }
+      setDone(true);
+    } catch {
+      setError(text("Could not reset the password. Try again later.", "Não foi possível redefinir a senha. Tente novamente mais tarde."));
+    } finally { lock.current = false; setBusy(false); }
+  }
+  return <main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-surface-canvas p-5 text-text-primary">
+    <section className="w-full max-w-md rounded-panel border border-surface-border bg-surface-panel p-6 shadow-sm sm:p-8">
+      <p className="text-xs font-semibold uppercase tracking-[0.22em] text-text-muted">Scalyns ERP</p>
+      <h1 className="mt-3 text-2xl font-semibold tracking-tight">{done ? text("Password reset", "Senha redefinida") : text("Choose a new password", "Escolha uma nova senha")}</h1>
+      {done ? <>
+        <p className="mt-3 text-sm leading-6 text-text-muted">{text("Your password has been reset. Sign in with the new password.", "Sua senha foi redefinida. Entre com a nova senha.")}</p>
+        <Button className="mt-6 w-full" onClick={onDone} type="button" variant="primary">{text("Back to sign in", "Voltar para entrar")}</Button>
+      </> : <>
+        <p className="mt-3 text-sm leading-6 text-text-muted">{text("Enter a new password for your account. For security, all active sessions will be signed out.", "Informe uma nova senha para sua conta. Por segurança, todas as sessões ativas serão encerradas.")}</p>
+        <form className="mt-6 space-y-4" onSubmit={submit}>
+          <Field label={text("New password", "Nova senha")}><Input autoComplete="new-password" disabled={busy} minLength={8} name="password" required type="password" /></Field>
+          <Field label={text("Confirm new password", "Confirmar nova senha")}><Input autoComplete="new-password" disabled={busy} minLength={8} name="confirmPassword" required type="password" /></Field>
+          {error ? <Alert tone="danger">{error}</Alert> : null}
+          <Button className="w-full" disabled={busy} type="submit" variant="primary">{busy ? t("common.loading") : text("Reset password", "Redefinir senha")}</Button>
+        </form>
+      </>}
+    </section>
+    {preferences}
+  </main>;
+}
+
 function ErpLogin({ onAuthenticated, platformUrl, preferences }: { onAuthenticated: () => void; platformUrl: string | null; preferences: ReactNode }) {
   const [setup, setSetup] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"credentials" | "network" | "setup" | "validation" | null>(null);
+  const [notice, setNotice] = useState("");
   const lock = useRef(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (lock.current) return;
     const data = new FormData(event.currentTarget);
     const email = String(data.get("email") ?? "").trim();
+    if (forgot) {
+      lock.current = true; setBusy(true); setError(null); setNotice("");
+      try {
+        const response = await fetchJson("/auth/forgot-password", { method: "POST", body: { email, sourceApp: "erp" } });
+        setNotice(response.ok
+          ? text("If an active account exists for this email, we sent a password reset link. Check your inbox and spam folder.", "Se existir uma conta ativa para este e-mail, enviamos um link de redefinição de senha. Verifique a caixa de entrada e o spam.")
+          : text("Could not send the reset email. Try again later.", "Não foi possível enviar o e-mail de redefinição. Tente novamente mais tarde."));
+      } catch {
+        setNotice(text("Could not send the reset email. Try again later.", "Não foi possível enviar o e-mail de redefinição. Tente novamente mais tarde."));
+      } finally { lock.current = false; setBusy(false); }
+      return;
+    }
     const password = String(data.get("password") ?? "");
     const name = String(data.get("name") ?? "").trim();
     const workspaceName = String(data.get("workspaceName") ?? "").trim();
     if (setup && (!name || !workspaceName)) { setError("validation"); return; }
-    lock.current = true; setBusy(true); setError(null);
+    lock.current = true; setBusy(true); setError(null); setNotice("");
     try {
       const response = await fetchJson(setup ? "/auth/register-owner" : "/auth/login", { method: "POST", body: setup ? { email, password, name, workspaceName } : { email, password } });
       if (!response.ok) { setError(response.status === 409 && setup ? "setup" : response.status === 400 ? "validation" : response.status === 401 ? "credentials" : "network"); return; }
@@ -279,17 +353,20 @@ function ErpLogin({ onAuthenticated, platformUrl, preferences }: { onAuthenticat
   return <main className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-surface-canvas p-5 text-text-primary">
     <section className="w-full max-w-md rounded-panel border border-surface-border bg-surface-panel p-6 shadow-sm sm:p-8">
       <p className="text-xs font-semibold uppercase tracking-[0.22em] text-text-muted">Scalyns ERP</p>
-      <h1 className="mt-3 text-2xl font-semibold tracking-tight">{setup ? text("Set up this ERP", "Configure este ERP") : text("Sign in to the ERP", "Entre no ERP")}</h1>
-      <p className="mt-3 text-sm leading-6 text-text-muted">{setup ? text("Create the owner and company for a new installation. Setup is disabled once a company exists.", "Crie o proprietário e a empresa de uma instalação nova. A configuração é bloqueada quando já existe uma empresa.") : text("Use your Scalyns account to access this installation's ERP.", "Use sua conta Scalyns para acessar o ERP desta instalação.")}</p>
+      <h1 className="mt-3 text-2xl font-semibold tracking-tight">{forgot ? text("Reset your password", "Redefinir sua senha") : setup ? text("Set up this ERP", "Configure este ERP") : text("Sign in to the ERP", "Entre no ERP")}</h1>
+      <p className="mt-3 text-sm leading-6 text-text-muted">{forgot ? text("Enter the email of your active account. If it exists, we will send a link to choose a new password.", "Informe o e-mail da sua conta ativa. Se ela existir, enviaremos um link para escolher uma nova senha.") : setup ? text("Create the owner and company for a new installation. Setup is disabled once a company exists.", "Crie o proprietário e a empresa de uma instalação nova. A configuração é bloqueada quando já existe uma empresa.") : text("Use your Scalyns account to access this installation's ERP.", "Use sua conta Scalyns para acessar o ERP desta instalação.")}</p>
       <form className="mt-6 space-y-4" onSubmit={submit}>
-        {setup ? <Field label={text("Your name", "Seu nome")}><Input autoComplete="name" disabled={busy} name="name" required /></Field> : null}
+        {setup && !forgot ? <Field label={text("Your name", "Seu nome")}><Input autoComplete="name" disabled={busy} name="name" required /></Field> : null}
         <Field label={text("Email", "E-mail")}><Input autoComplete="email" disabled={busy} name="email" required type="email" /></Field>
-        <Field label={text("Password", "Senha")}><Input autoComplete={setup ? "new-password" : "current-password"} disabled={busy} minLength={setup ? 8 : 1} name="password" required type="password" /></Field>
-        {setup ? <Field label={text("Company name", "Nome da empresa")}><Input autoComplete="organization" disabled={busy} name="workspaceName" required /></Field> : null}
+        {!forgot ? <Field label={text("Password", "Senha")}><Input autoComplete={setup ? "new-password" : "current-password"} disabled={busy} minLength={setup ? 8 : 1} name="password" required type="password" /></Field> : null}
+        {setup && !forgot ? <Field label={text("Company name", "Nome da empresa")}><Input autoComplete="organization" disabled={busy} name="workspaceName" required /></Field> : null}
+        {notice ? <Alert tone="success">{notice}</Alert> : null}
         {error ? <Alert tone="danger">{error === "credentials" ? text("The email or password is incorrect.", "O e-mail ou a senha estão incorretos.") : error === "setup" ? text("This installation is already configured. Sign in with an existing account.", "Esta instalação já foi configurada. Entre com uma conta existente.") : error === "validation" ? text("Check the information entered and try again.", "Confira as informações preenchidas e tente novamente.") : text("Could not reach the server. Try again.", "Não foi possível acessar o servidor. Tente novamente.")}</Alert> : null}
-        <Button className="w-full" disabled={busy} type="submit" variant="primary">{busy ? t("common.loading") : setup ? text("Create owner and company", "Criar proprietário e empresa") : text("Sign in", "Entrar")}</Button>
+        <Button className="w-full" disabled={busy} type="submit" variant="primary">{busy ? t("common.loading") : forgot ? text("Send reset link", "Enviar link de redefinição") : setup ? text("Create owner and company", "Criar proprietário e empresa") : text("Sign in", "Entrar")}</Button>
       </form>
-      {!platformUrl ? <div className="mt-5 border-t border-surface-border pt-4 text-center"><Button disabled={busy} onClick={() => { setSetup(!setup); setError(null); }} size="sm" variant="ghost">{setup ? text("Back to sign in", "Voltar para entrar") : text("First installation setup", "Configurar primeira instalação")}</Button></div> : null}
+      {forgot ? <div className="mt-5 border-t border-surface-border pt-4 text-center"><Button disabled={busy} onClick={() => { setForgot(false); setError(null); setNotice(""); }} size="sm" variant="ghost">{text("Back to sign in", "Voltar para entrar")}</Button></div>
+        : !platformUrl ? <div className="mt-5 border-t border-surface-border pt-4 text-center"><Button disabled={busy} onClick={() => { setSetup(!setup); setError(null); setNotice(""); }} size="sm" variant="ghost">{setup ? text("Back to sign in", "Voltar para entrar") : text("First installation setup", "Configurar primeira instalação")}</Button>{!setup ? <Button disabled={busy} onClick={() => { setForgot(true); setError(null); setNotice(""); }} size="sm" variant="ghost">{text("Forgot password?", "Esqueceu a senha?")}</Button> : null}</div>
+          : <div className="mt-5 border-t border-surface-border pt-4 text-center">{setup ? <Button disabled={busy} onClick={() => { setSetup(false); setError(null); setNotice(""); }} size="sm" variant="ghost">{text("Back to sign in", "Voltar para entrar")}</Button> : <Button disabled={busy} onClick={() => { setForgot(true); setError(null); setNotice(""); }} size="sm" variant="ghost">{text("Forgot password?", "Esqueceu a senha?")}</Button>}</div>}
       {platformUrl ? <a className="mt-5 block text-center text-sm text-brand underline underline-offset-4" href={platformUrl}>{text("Back to Workspace", "Voltar ao Workspace")}</a> : null}
     </section>
     {preferences}

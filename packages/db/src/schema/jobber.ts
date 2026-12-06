@@ -86,6 +86,22 @@ export const jobberVisits = pgTable("jobber_visits", {
   workspaceIndex: index("jobber_visits_workspace_status_index").on(table.workspaceId, table.visitStatus),
 }));
 
+export const jobberQuotes = pgTable("jobber_quotes", {
+  ...jobberBaseColumns,
+  quoteNumber: text("quote_number"),
+  title: text("title"),
+  quoteStatus: text("quote_status"),
+  sentAt: timestamp("sent_at", { withTimezone: true }),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  clientJobberId: text("client_jobber_id"),
+  clientName: text("client_name"),
+  jobberCreatedAt: timestamp("jobber_created_at", { withTimezone: true }),
+  jobberUpdatedAt: timestamp("jobber_updated_at", { withTimezone: true }),
+}, (table) => ({
+  uniqueJobberQuote: uniqueIndex("jobber_quotes_config_jobber_id_unique").on(table.connectorConfigId, table.jobberId),
+  workspaceIndex: index("jobber_quotes_workspace_status_index").on(table.workspaceId, table.quoteStatus),
+}));
+
 export const jobberInvoices = pgTable("jobber_invoices", {
   ...jobberBaseColumns,
   invoiceNumber: text("invoice_number"),

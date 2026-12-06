@@ -6,7 +6,7 @@ import test from "node:test";
 const url = process.env.LIFECYCLE_TEST_DATABASE_URL;
 test("native pipelines and customer lifecycle reconciliation preserve the sale and classify the client", { skip: url ? false : "Run node scripts/test-integrations.mjs --lifecycle", timeout: 180_000 }, async () => {
   process.env.DATABASE_URL = url;
-  const { db, pool, seedCore, seedNativePipelines, contacts, leads, leadContactLinks, pipelines, pipelineStages, workspaces, users, workspaceMemberships, workspaceApps, membershipAppGrants, connectorConfigs, jobberJobs, jobberVisits, crmServices } = await import("@scalyns/db");
+  const { db, pool, seedCore, seedNativePipelines, contacts, leads, leadContactLinks, pipelines, pipelineStages, workspaces, users, workspaceMemberships, workspaceApps, membershipAppGrants, connectorConfigs, jobberJobs, jobberVisits, crmServices, contactTags, contactAddresses, contactEmails, activities } = await import("@scalyns/db");
   const { copyDefaultRolesToWorkspace } = await import("../workspaces/workspace.bootstrap.js");
   const { hashPassword } = await import("../../shared/auth/passwords.js");
   const { and, eq, isNull } = await import("drizzle-orm"); const { migrate } = await import("drizzle-orm/node-postgres/migrator");
@@ -93,28 +93,43 @@ test("native pipelines and customer lifecycle reconciliation preserve the sale a
   assert.equal(movedStuck!.status, "won");
   assert.equal(movedStuck!.closedAt?.toISOString(), firstServiceAt.toISOString());
 
-  // Cross-provider phone formatting (DDI/trunk zero) must merge into the named contact.
-  const [named] = await db.insert(contacts).values({ workspaceId: workspace!.id, type: "person", fullName: "Named Customer", primaryPhone: "+15005557777" }).returning();
+  // Phone-only overlap with different names is not an identity and must stay separate.
+  const [named] = await db.insert(contacts).values({ workspaceId: workspace!.id, type: "person", fullName: "Phone Format Customer", primaryPhone: "+15005557777" }).returning();
   const [phoneOnly] = await db.insert(contacts).values({ workspaceId: workspace!.id, type: "person", fullName: "+1 500 555 7777", primaryPhone: "15005557777" }).returning();
   const [duplicateLead] = await db.insert(leads).values({ workspaceId: workspace!.id, pipelineId: sales.id, stageId: wonStage.id, status: "won", title: "Duplicate Customer", primaryContactId: phoneOnly!.id }).returning();
-  const merged = await mergeDuplicateContacts(db, workspace!.id, { workspaceId: workspace!.id, membershipId: membership!.id, userId: user!.id });
-  assert.equal(merged.merged, 1);
+  const phoneOnlyMerge = await mergeDuplicateContacts(db, workspace!.id, { workspaceId: workspace!.id, membershipId: membership!.id, userId: user!.id });
+  assert.equal(phoneOnlyMerge.merged, 0);
   assert.equal((await db.select().from(contacts).where(eq(contacts.id, named!.id)))[0]!.archivedAt, null);
-  assert.ok((await db.select().from(contacts).where(eq(contacts.id, phoneOnly!.id)))[0]!.archivedAt);
-  assert.equal((await db.select().from(leads).where(eq(leads.id, duplicateLead!.id)))[0]!.primaryContactId, named!.id);
+  assert.equal((await db.select().from(contacts).where(eq(contacts.id, phoneOnly!.id)))[0]!.archivedAt, null);
+  assert.equal((await db.select().from(leads).where(eq(leads.id, duplicateLead!.id)))[0]!.primaryContactId, phoneOnly!.id);
 
-  // Exact e-mail joins the same identity graph, and a technical call label never beats a real name.
+  // Exact normalized name + exact primary e-mail are required; all related records move.
   const [emailNamed] = await db.insert(contacts).values({ workspaceId: workspace!.id, type: "person", fullName: "Email Customer", primaryEmail: "same@example.test", primaryPhone: "+15005551111" }).returning();
-  const [technicalCall] = await db.insert(contacts).values({ workspaceId: workspace!.id, type: "person", fullName: "New Call [+15005552222]", primaryEmail: "same@example.test", primaryPhone: "+15005552222" }).returning();
+  const [emailDuplicate] = await db.insert(contacts).values({ workspaceId: workspace!.id, type: "person", fullName: "  EMAIL   CUSTOMER ", primaryEmail: "SAME@example.test", primaryPhone: "+15005552222" }).returning();
+  await db.insert(contactTags).values({ workspaceId: workspace!.id, contactId: emailDuplicate!.id, tag: "moved-tag" });
+  await db.insert(contactAddresses).values({ contactId: emailDuplicate!.id, street: "1 Moved Street", city: "Boston" });
+  await db.insert(activities).values({ workspaceId: workspace!.id, title: "Moved activity", type: "task", status: "pending", priority: "medium", ownerMembershipId: membership!.id, createdByMembershipId: membership!.id, contactId: emailDuplicate!.id, timezone: "UTC" });
   const emailMerged = await mergeDuplicateContacts(db, workspace!.id, { workspaceId: workspace!.id, membershipId: membership!.id, userId: user!.id });
-  assert.equal(emailMerged.merged >= 1, true);
+  assert.equal(emailMerged.merged, 1);
   assert.equal((await db.select().from(contacts).where(eq(contacts.id, emailNamed!.id)))[0]!.archivedAt, null);
-  assert.ok((await db.select().from(contacts).where(eq(contacts.id, technicalCall!.id)))[0]!.archivedAt);
+  assert.ok((await db.select().from(contacts).where(eq(contacts.id, emailDuplicate!.id)))[0]!.archivedAt);
+  assert.equal((await db.select().from(activities).where(eq(activities.contactId, emailNamed!.id))).length, 1);
+  assert.equal((await db.select().from(contactTags).where(eq(contactTags.contactId, emailNamed!.id))).some((row) => row.tag === "moved-tag"), true);
+  assert.equal((await db.select().from(contactAddresses).where(eq(contactAddresses.contactId, emailNamed!.id)))[0]!.street, "1 Moved Street");
+
+  // A shared secondary e-mail with different names is not enough to merge.
+  const [sharedA] = await db.insert(contacts).values({ workspaceId: workspace!.id, type: "person", fullName: "Shared Secondary A", primaryEmail: "shared.a@example.test" }).returning();
+  const [sharedB] = await db.insert(contacts).values({ workspaceId: workspace!.id, type: "person", fullName: "Shared Secondary B", primaryEmail: "shared.b@example.test" }).returning();
+  await db.insert(contactEmails).values([{ contactId: sharedA!.id, email: "shared-secondary@example.test" }, { contactId: sharedB!.id, email: "shared-secondary@example.test" }]);
+  const sharedMerge = await mergeDuplicateContacts(db, workspace!.id, { workspaceId: workspace!.id, membershipId: membership!.id, userId: user!.id });
+  assert.equal(sharedMerge.merged, 0);
+  assert.equal((await db.select().from(contacts).where(eq(contacts.id, sharedA!.id)))[0]!.archivedAt, null);
+  assert.equal((await db.select().from(contacts).where(eq(contacts.id, sharedB!.id)))[0]!.archivedAt, null);
 
   // Reconciliation keeps one active Sales card per consolidated identity and moves service history.
   const [duplicateCardContact] = await db.insert(contacts).values({ workspaceId: workspace!.id, type: "person", fullName: "Duplicate Card Customer", primaryPhone: "+15005556666" }).returning();
-  const [salesCard] = await db.insert(leads).values({ workspaceId: workspace!.id, pipelineId: sales.id, stageId: firstSalesStage.id, status: "open", title: "Duplicate Card Customer", primaryContactId: duplicateCardContact!.id, createdAt: new Date(now - 2 * 86_400_000) }).returning();
-  const [newerSalesCard] = await db.insert(leads).values({ workspaceId: workspace!.id, pipelineId: sales.id, stageId: firstSalesStage.id, status: "open", title: "Duplicate Card Customer", primaryContactId: duplicateCardContact!.id, createdAt: new Date(now - 86_400_000) }).returning();
+  const [salesCard] = await db.insert(leads).values({ workspaceId: workspace!.id, pipelineId: sales.id, stageId: firstSalesStage.id, status: "open", title: "Duplicate Card Customer", primaryContactId: duplicateCardContact!.id, customFields: { jobberConnectionId: "synthetic-connection", jobberJobId: "synthetic-duplicate-job" }, createdAt: new Date(now - 2 * 86_400_000) }).returning();
+  const [newerSalesCard] = await db.insert(leads).values({ workspaceId: workspace!.id, pipelineId: sales.id, stageId: firstSalesStage.id, status: "open", title: "Duplicate Card Customer", primaryContactId: duplicateCardContact!.id, customFields: { jobberConnectionId: "synthetic-connection", jobberJobId: "synthetic-duplicate-job" }, createdAt: new Date(now - 86_400_000) }).returning();
   await db.insert(crmServices).values({ workspaceId: workspace!.id, provider: "manual", sourceEntity: "service", externalId: "duplicate-card-service", leadId: newerSalesCard!.id, contactId: duplicateCardContact!.id, title: "Cleaning", status: "scheduled", scheduledAt: new Date(now + 86_400_000), countsAsService: true });
   const beforeLeadMerge = await reconciliationOverview(db, workspace!.id);
   assert.equal(beforeLeadMerge.leadDuplicates.some((group) => group.kind === "sales" && group.contactId === duplicateCardContact!.id), true);

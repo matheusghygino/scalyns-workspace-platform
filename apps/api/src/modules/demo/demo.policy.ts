@@ -6,7 +6,7 @@ export type DemoLocale = "en" | "pt-BR";
 /** Demo permissions never confer administrative identity or external delivery. */
 export function demoPermissions(keys: readonly string[], app: DemoApp): string[] {
   return keys.filter((key) => {
-    if (/^(users\.|memberships\.|teams\.|roles\.|settings\.|integrations\.|audit_logs\.|workspace\.(update|delete)\.)/.test(key)) return false;
+    if (/^(users\.|memberships\.|teams\.|roles\.|settings\.|integrations\.|social\.|audit_logs\.|workspace\.(update|delete)\.)/.test(key)) return false;
     if (key === "erp.manage_settings" || /^(email\.accounts\.manage\.|email\.messages\.send\.|(email|sms)\.campaigns\.send\.)/.test(key)) return false;
     if (key.startsWith("app.access.")) return key === `app.access.${app}.workspace`;
     return app === "erp" ? key.startsWith("erp.") || key === "workspace.read.workspace" : !key.startsWith("erp.");

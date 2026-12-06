@@ -17,7 +17,7 @@ services:
       MCP_INTROSPECTION_RATE_LIMIT_MAX: ${MCP_INTROSPECTION_RATE_LIMIT_MAX:-600}
       MCP_INTROSPECTION_RATE_LIMIT_WINDOW_MS: ${MCP_INTROSPECTION_RATE_LIMIT_WINDOW_MS:-60000}
   mcp:
-    image: ${SCALYNS_MCP_TEST_IMAGE:-matheushygino/scalyns-mcp-server:v0.3.1}
+    image: ${SCALYNS_MCP_TEST_IMAGE:-matheushygino/scalyns-mcp-server:v0.6.2}
     depends_on:
       - api
     ports:

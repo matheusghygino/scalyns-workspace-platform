@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { assistantAccessEvents, assistantActions, communicationConversations, communicationMessages, type db } from "@scalyns/db";
 import { assistantCommands, assistantMcpConfirmedActionInput, assistantMcpConfirmedActionScopes, assistantMcpConfirmedPrepareCommands, assistantMcpWriteCommand, assistantMcpWriteScopes, isAssistantCommandName, isAssistantMcpConfirmedActionName, isAssistantMcpWriteName, isConfirmedCrmCommandName, type AssistantActionEvidenceRef, type AssistantActionStatus, type AssistantCommandName, type AssistantMcpConfirmedActionName, type AssistantMcpWriteName, type AssistantPendingAction, type AssistantQueryResult } from "@scalyns/api-contracts";
@@ -55,6 +55,18 @@ async function findIdempotentAction(database: typeof db, actor: AssistantActor, 
     eq(assistantActions.idempotencyKey, idempotencyKey),
   )).limit(1);
   return row;
+}
+function fallbackMcpWriteKey(tool: AssistantMcpWriteName, rawInput: unknown, actor: AssistantActor): string {
+  const bucket = Math.floor(Date.now() / (5 * 60_000));
+  const digest = createHash("sha256").update(`${tool}\n${stableJson(rawInput)}\n${actor.workspaceId}:${actor.userId}:${actor.membershipId}:${bucket}`).digest("hex");
+  return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-4${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
+}
+function replayedMcpWrite(row: ActionRow, command: AssistantCommandName): AssistantQueryResult {
+  if (row.tool !== command) throw conflict("assistant_action_idempotency_conflict");
+  if (row.status === "applied" && row.result) return { data: { actionId: row.id, message: row.result.message, resourceId: row.result.resourceId ?? null, resourceType: row.result.resourceType ?? null, replayed: true }, truncated: false, sources: [] };
+  if (row.status === "applying") throw conflict("assistant_action_in_progress");
+  if (row.status === "failed") throw conflict(row.errorCode ?? "assistant_action_failed");
+  throw conflict("assistant_action_not_pending");
 }
 export async function prepareAssistantAction(database: typeof db, actor: AssistantActor, name: string, rawInput: unknown, conversationId?: string, idempotencyKey?: string, evidenceRefs: AssistantActionEvidenceRef[] = []) {
   if (!isAssistantCommandName(name)) throw badRequest("unknown_tool");
@@ -183,7 +195,7 @@ export async function discardPendingAssistantActions(database: typeof db, action
   ));
 }
 
-export async function executeAssistantMcpWrite(database: typeof db, actor: AssistantActor, tool: AssistantMcpWriteName, rawInput: unknown): Promise<AssistantQueryResult> {
+export async function executeAssistantMcpWrite(database: typeof db, actor: AssistantActor, tool: AssistantMcpWriteName, rawInput: unknown, idempotencyKey?: string): Promise<AssistantQueryResult> {
   const startedAt = Date.now();
   if (!isAssistantMcpWriteName(tool)) throw badRequest("unknown_tool");
   const access = await resolveAssistantActor(database, actor);
@@ -192,23 +204,35 @@ export async function executeAssistantMcpWrite(database: typeof db, actor: Assis
   if (!required.every((scope) => actor.scopes.includes(scope))) throw forbidden("permission_denied");
   assertAppAccess(access, command, actor);
   await assistantRateLimit(database, `mcp-write:${actor.userId}:${actor.workspaceId}`, 30);
+  const key = idempotencyKey ?? fallbackMcpWriteKey(tool, rawInput, actor);
+  const existing = await findIdempotentAction(database, actor, key);
+  if (existing) return replayedMcpWrite(existing, command);
   let prepared;
   try { prepared = await prepareAssistantCommand(database, actor, access, command, rawInput); }
   catch (error) { if (error instanceof Error && error.name === "ZodError") throw badRequest("assistant_action_invalid"); throw error; }
-  const [row] = await database.insert(assistantActions).values({
-    workspaceId: actor.workspaceId,
-    userId: actor.userId,
-    membershipId: actor.membershipId,
-    conversationId: null,
-    messageId: null,
-    channel: "mcp",
-    tool: command,
-    app: assistantCommands[command].app,
-    preview: prepared.preview,
-    input: prepared.input,
-    status: "applying",
-    expiresAt: new Date(Date.now() + actionLifetimeMs),
-  }).returning();
+  let row: ActionRow | undefined;
+  try {
+    [row] = await database.insert(assistantActions).values({
+      workspaceId: actor.workspaceId,
+      userId: actor.userId,
+      membershipId: actor.membershipId,
+      conversationId: null,
+      messageId: null,
+      channel: "mcp",
+      idempotencyKey: key,
+      tool: command,
+      app: assistantCommands[command].app,
+      preview: prepared.preview,
+      input: prepared.input,
+      status: "applying",
+      expiresAt: new Date(Date.now() + actionLifetimeMs),
+    }).returning();
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    const concurrent = await findIdempotentAction(database, actor, key);
+    if (!concurrent) throw conflict("assistant_action_in_progress");
+    return replayedMcpWrite(concurrent, command);
+  }
   if (!row) throw new ApiError(503, "write_unavailable", "write_unavailable");
   try {
     const result = await prepared.execute(database, access);
@@ -232,7 +256,7 @@ export async function executeAssistantMcpWrite(database: typeof db, actor: Assis
   }
 }
 
-async function confirmedMcpAction(database: typeof db, actor: AssistantActor, id: string) {
+async function mcpAction(database: typeof db, actor: AssistantActor, id: string) {
   const [row] = await database.select().from(assistantActions).where(and(
     eq(assistantActions.id, id),
     eq(assistantActions.workspaceId, actor.workspaceId),
@@ -240,8 +264,11 @@ async function confirmedMcpAction(database: typeof db, actor: AssistantActor, id
     eq(assistantActions.membershipId, actor.membershipId),
     eq(assistantActions.channel, "mcp"),
   )).limit(1);
-  if (!row || !row.idempotencyKey || !isConfirmedCrmCommandName(row.tool)) throw notFound("assistant_action_not_found");
+  if (!row) throw notFound("assistant_action_not_found");
   return row;
+}
+function assertConfirmedAction(row: ActionRow) {
+  if (!row.idempotencyKey || !isConfirmedCrmCommandName(row.tool)) throw notFound("assistant_action_not_found");
 }
 function confirmedActionResult(action: AssistantPendingAction): AssistantQueryResult {
   // AssistantQueryResult is intentionally JSON-only because it crosses the MCP boundary.
@@ -320,7 +347,8 @@ export async function executeAssistantMcpConfirmedAction(database: typeof db, ac
     const results: unknown[] = [];
     for (const item of input.actions) {
       try {
-        const row = await confirmedMcpAction(database, actor, item.actionId);
+        const row = await mcpAction(database, actor, item.actionId);
+        assertConfirmedAction(row);
         await validateQuoEvidenceRefs(database, actor, row.evidenceRefs);
         results.push({ action: await applyAssistantAction(database, actor, row.id, item.version) });
       } catch (error) {
@@ -331,8 +359,9 @@ export async function executeAssistantMcpConfirmedAction(database: typeof db, ac
   }
 
   const input = parsed.data as { actionId: string; version?: number };
-  const row = await confirmedMcpAction(database, actor, input.actionId);
+  const row = await mcpAction(database, actor, input.actionId);
   if (tool === "crm_get_confirmed_action") return confirmedActionResult(assistantActionDto(row));
+  assertConfirmedAction(row);
   if (tool === "crm_apply_confirmed_action") {
     const action = await applyAssistantAction(database, actor, row.id, input.version!);
     return confirmedActionResult(action);

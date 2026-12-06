@@ -19,7 +19,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 async function freePort() { const socket = createServer(); await new Promise((done) => socket.listen(0, "127.0.0.1", done)); const { port } = socket.address(); await new Promise((done) => socket.close(done)); return port; }
 async function image(app, name) { const { version } = JSON.parse(await readFile(resolve(root, `apps/${app}/package.json`), "utf8")); return `matheushygino/${name}:v${version}`; }
 async function run(name, args) { containers.push(name); await exec("docker", ["run", "--detach", "--rm", "--name", name, "--network", network, ...args]); }
-async function waitFor(url, predicate = (response) => response.status === 200, timeout = 120_000) {
+async function waitFor(url, predicate = (response) => response.status === 200, timeout = 300_000) {
   const deadline = Date.now() + timeout;
   for (;;) {
     try { const response = await fetch(url); if (predicate(response)) return response; } catch {}
@@ -52,9 +52,16 @@ try {
     "-e", "INTERNAL_JOB_TOKEN=synthetic-assistant-image-worker-token", "-e", "ASSISTANT_ENABLED=true", "-e", "MCP_ENABLED=false",
     "-e", `TRUSTED_ORIGINS=${erpBase}`, "-e", `WORKSPACE_PUBLIC_URL=${apiBase}`,
     apiImage, "sh", "-c", "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"]);
-  await waitFor(`${apiBase}/health`);
-  const migration = await exec("docker", ["exec", pg, "psql", "-U", "synthetic", "-d", "scalyns_assistant_image_test", "-tAc", "select count(*) from information_schema.tables where table_name in ('assistant_conversations','assistant_messages','assistant_turns','assistant_actions','workspace_oauth_grants','oauth_artifacts','membership_app_grants')"]);
-  assert.equal(migration.stdout.trim(), "7");
+  const health = await waitFor(`${apiBase}/health`);
+  const healthBody = await health.json();
+  assert.ok(healthBody.version);
+  const contract = await (await fetch(`${apiBase}/assistant-contract`)).json();
+  assert.ok(contract.toolNames.includes("crm_prepare_reconciliation_contact_only_reclassify"));
+  assert.ok(contract.toolNames.includes("crm_prepare_lead_archive"));
+  assert.equal(contract.contractVersion, healthBody.contractVersion);
+  assert.equal(contract.catalogHash, healthBody.catalogHash);
+  const migration = await exec("docker", ["exec", pg, "psql", "-U", "synthetic", "-d", "scalyns_assistant_image_test", "-tAc", "select count(*) from information_schema.tables where table_name in ('assistant_conversations','assistant_messages','assistant_turns','assistant_actions','workspace_oauth_grants','oauth_artifacts','membership_app_grants','reconciliation_configs','reconciliation_events','reconciliation_cases','reconciliation_effects','reconciliation_scan_runs','reconciliation_notifications','jobber_quotes','worker_heartbeats')"]);
+  assert.equal(migration.stdout.trim(), "15");
 
   await run(erp, ["--publish", `127.0.0.1:${erpPort}:80`, "-e", `SCALYNS_API_URL=${apiBase}`, "-e", `SCALYNS_PLATFORM_URL=${apiBase}`, erpImage]);
   await waitFor(`${erpBase}/health`);
@@ -66,13 +73,19 @@ try {
     "-e", `MCP_API_RESOURCE_URL=${mcpBase}/assistant-query`, "-e", `MCP_API_BASE_URL=${mcpBase}`,
     "-e", "MCP_API_CLIENT_ID=synthetic-mcp-adapter", "-e", "MCP_API_CLIENT_SECRET=synthetic-mcp-adapter-secret-only-for-images",
     mcpImage]);
-  await waitFor(`${mcpBase}/health`);
+  const mcpHealth = await waitFor(`${mcpBase}/health`);
+  const mcpHealthBody = await mcpHealth.json();
+  assert.equal(mcpHealthBody.version, "0.6.2");
+  assert.ok(mcpHealthBody.contractVersion);
+  assert.match(mcpHealthBody.catalogHash, /^[a-f0-9]{64}$/);
   const metadata = await waitFor(`${mcpBase}/.well-known/oauth-protected-resource/mcp`);
   const metadataBody = await metadata.json();
   assert.equal(metadataBody.resource, `${mcpBase}/mcp`);
   assert.deepEqual(metadataBody.authorization_servers, [`${mcpBase}/oauth`]);
   assert.ok(metadataBody.scopes_supported.includes("crm.leads.write"));
   assert.ok(metadataBody.scopes_supported.includes("erp.quotes.write"));
+  assert.ok(metadataBody.scopes_supported.includes("crm.reconciliation.read"));
+  assert.ok(metadataBody.scopes_supported.includes("crm.reconciliation.write"));
   const unauthenticated = await fetch(`${mcpBase}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
   assert.equal(unauthenticated.status, 401);
   assert.ok(unauthenticated.headers.get("www-authenticate")?.includes("/.well-known/oauth-protected-resource/mcp"));
@@ -84,6 +97,9 @@ try {
   const headers = { cookie, "x-workspace-id": currentWorkspace.id, "content-type": "application/json" };
   const { csrfToken } = await (await fetch(`${apiBase}/auth/csrf`, { headers })).json();
   headers["x-csrf-token"] = csrfToken;
+  const reconciliationOverview = await fetch(`${apiBase}/reconciliation/overview`, { headers });
+  assert.equal(reconciliationOverview.status, 200, await reconciliationOverview.clone().text());
+  assert.equal((await reconciliationOverview.json()).config.mode, "assisted");
   const capabilities = await fetch(`${apiBase}/assistant/capabilities`, { headers });
   assert.equal(capabilities.status, 200);
   const capabilityBody = await capabilities.json();
@@ -116,7 +132,7 @@ try {
   assert.equal(connections.status, 200);
   assert.deepEqual((await connections.json()).connections, []);
   assert.equal((await fetch(`${apiBase}/oauth/interaction/${randomUUID()}`, { headers })).status, 404);
-  console.log("Assistant images verified: migrations 0064/0065/0066, packaged API assistant surface, per-app access, account preferences, ERP runtime config, MCP health/metadata/401 challenge.");
+  console.log("Assistant images verified: reconciliation migrations and overview, packaged API assistant surface, per-app access, account preferences, ERP runtime config, MCP health/metadata/401 challenge.");
 } catch (error) {
   console.error("Assistant image verification failed.");
   for (const name of [api, mcp]) { const logs = await exec("docker", ["logs", "--tail", "80", name]).catch(() => null); if (logs) console.error(logs.stdout, logs.stderr); }

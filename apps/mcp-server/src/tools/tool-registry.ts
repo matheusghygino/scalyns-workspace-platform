@@ -1,7 +1,7 @@
 import { assistantMcpConfirmedActionInput, assistantMcpConfirmedActionNames, assistantMcpConfirmedActionScopes, assistantMcpConfirmedActions, assistantMcpWriteInput, assistantMcpWriteNames, assistantMcpWriteScopes, assistantMcpWrites, assistantToolNames, assistantTools, requiredAssistantScopes, type AssistantMcpCommandName, type AssistantToolName } from "@scalyns/api-contracts";
 import type { WorkspaceApiAdapter } from "../adapters/workspace-api-adapter.js";
 import type { McpAuthInfo, McpExecutionContext } from "../context/mcp-context.js";
-import { RemoteApiError } from "../security/remote-errors.js";
+import { McpToolInputError, RemoteApiError } from "../security/remote-errors.js";
 
 export type McpToolName = AssistantToolName | AssistantMcpCommandName;
 type ToolInputSchema = (typeof assistantTools)[AssistantToolName]["input"] | ReturnType<typeof assistantMcpWriteInput> | ReturnType<typeof assistantMcpConfirmedActionInput>;
@@ -70,7 +70,11 @@ export class McpToolRegistry {
 
   async execute(tool: McpToolDescriptor, rawInput: unknown, auth: McpAuthInfo, context: McpExecutionContext, signal?: AbortSignal) {
     const parsed = tool.inputSchema.safeParse(rawInput);
-    if (!parsed.success) throw new RemoteApiError(400, "invalid_tool_input");
+    if (!parsed.success) throw new McpToolInputError(parsed.error.issues.slice(0, 20).map((issue) => ({
+      path: issue.path.map((part) => String(part)).join(".") || "input",
+      code: issue.code,
+      message: issue.message.slice(0, 300),
+    })));
     const required = tool.requiredScopes(parsed.data);
     if (required.some((scope) => !auth.scopes.includes(scope))) throw new RemoteApiError(403, "permission_denied");
     if (tool.kind === "read") return this.api.query(tool.name as AssistantToolName, parsed.data, auth, context, signal);

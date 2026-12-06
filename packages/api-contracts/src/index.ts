@@ -3,6 +3,10 @@ export interface HealthResponse {
   service: string;
   uptimeSeconds: number;
   timestamp: string;
+  version?: string;
+  commit?: string;
+  contractVersion?: string;
+  catalogHash?: string;
 }
 
 export type { IntegrationActivity, IntegrationConnection, IntegrationCredentialField, IntegrationGrant, IntegrationHubResponse, IntegrationProvider } from "./integrations.js";

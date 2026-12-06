@@ -90,6 +90,17 @@ test("Automation engine: durable runs, triggers, conditions, actions and cascade
       await drain(); assert.equal((await db.select().from(leadNotes).where(eq(leadNotes.leadId, client.leadId))).length, 1);
     });
 
+    await suite.test("stage dwell queues once per stage entry after the configured days", async () => {
+      const client = await makeClient();
+      await createFlow(client, "Stage dwell note", definition({ type: "lead.stage_dwell", days: 60, pipelineId: client.pipelineId, stageId: client.stages[0]! }, [{ id: "note", type: "create_note", config: { body: "Stage dwell reached" } }]));
+      await db.update(leads).set({ stageEnteredAt: new Date(Date.now() - 61 * 86_400_000) }).where(eq(leads.id, client.leadId));
+      await drain();
+      const runs = await db.select().from(automationRuns).where(eq(automationRuns.resourceId, client.leadId));
+      assert.equal(runs.length, 1); assert.equal(runs[0]!.eventType, "lead.stage_dwell"); assert.equal(runs[0]!.status, "succeeded");
+      assert.equal((await db.select().from(leadNotes).where(eq(leadNotes.leadId, client.leadId))).length, 1);
+      await drain();
+      assert.equal((await db.select().from(automationRuns).where(eq(automationRuns.resourceId, client.leadId))).length, 1);
+    });
     await suite.test("durable wait pauses without a lease and resumes the remaining steps", async () => {
       const client = await makeClient();
       const created = await createFlow(client, "Wait then note", definition({ type: "manual" }, [{ id: "wait", type: "wait", config: { minutes: 1 } }, { id: "note", type: "create_note", config: { body: "After wait" } }]));

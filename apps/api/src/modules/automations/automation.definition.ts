@@ -1,6 +1,6 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 
-export const automationTriggerTypes = ["lead.created", "lead.moved", "lead.status_changed", "lead.field_changed", "activity.completed", "communication.inbound", "schedule.daily", "manual"] as const;
+export const automationTriggerTypes = ["lead.created", "lead.moved", "lead.stage_dwell", "lead.status_changed", "lead.field_changed", "activity.completed", "communication.inbound", "schedule.daily", "manual"] as const;
 export type AutomationTriggerType = (typeof automationTriggerTypes)[number];
 
 export const automationActionStepTypes = ["update_lead", "move_stage", "create_activity", "create_note", "send_email", "send_sms", "notify_slack", "http_request", "run_ai_analysis", "enroll_in_sequence", "cancel_sequence_enrollment", "stop"] as const;
@@ -14,6 +14,7 @@ const triggerSchema = z.object({
   pipelineId: id.optional(),
   stageId: id.optional(),
   fromStageId: id.optional(),
+  days: z.number().int().min(0).max(3650).optional(),
   status: z.enum(["won", "lost"]).optional(),
   activityType: z.string().max(60).optional(),
   channelId: id.optional(),
@@ -99,6 +100,11 @@ export const automationDefinitionSchema = z.object({
   limits: z.object({ dailyRuns: z.number().int().min(1).max(5000).default(200) }).strict().optional(),
   steps: z.array(stepSchema).min(1).max(40),
 }).strict().superRefine((value, ctx) => {
+  if (value.trigger.type === "lead.stage_dwell") {
+    if (!value.trigger.pipelineId) ctx.addIssue({ code: "custom", message: "stage_dwell_pipeline_required", path: ["trigger", "pipelineId"] });
+    if (!value.trigger.stageId) ctx.addIssue({ code: "custom", message: "stage_dwell_stage_required", path: ["trigger", "stageId"] });
+    if (value.trigger.days === undefined) ctx.addIssue({ code: "custom", message: "stage_dwell_days_required", path: ["trigger", "days"] });
+  }
   const ids = new Set<string>();
   const visit = (steps: Array<{ id: string; type: string; config: Record<string, unknown> }>) => {
     for (const step of steps) {

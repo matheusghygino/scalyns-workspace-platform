@@ -19,13 +19,14 @@ import {
   listMarketingBudgets,
   listMarketingSequences,
   listMarketingSequenceDeliveries,
+  moveStageLeadsIntoSequence,
   retryMarketingDelivery,
   listMarketingSuppressions,
   pauseMarketingSequence,
   previewMarketingSequence,
   updateMarketingSequence,
 } from "./marketing-sequence.service.js";
-import { budgetQuerySchema, createSequenceSchema, deliveryListQuerySchema, enrollmentCancelSchema, enrollmentCreateSchema, enrollmentImportSchema, sequenceListQuerySchema, sequencePreviewSchema, sequenceTargetSchema, suppressionCreateSchema, updateSequenceSchema } from "./marketing-sequence.validators.js";
+import { budgetQuerySchema, createSequenceSchema, deliveryListQuerySchema, enrollmentCancelSchema, enrollmentCreateSchema, enrollmentImportSchema, fromStageBulkSchema, sequenceListQuerySchema, sequencePreviewSchema, sequenceTargetSchema, suppressionCreateSchema, updateSequenceSchema } from "./marketing-sequence.validators.js";
 
 const id = z.string().uuid();
 
@@ -107,6 +108,14 @@ export function registerMarketingSequenceRoutes(router: Router): void {
     return await importMarketingEnrollments(context.db, sequenceId, input, actor(context));
   });
 
+  router.add("POST", "/marketing/sequences/:id/enrollments/from-stage", async (context) => {
+    requireSequences(context);
+    await requirePermission(context, "email.sequences.send.workspace");
+    await requirePermission(context, "leads.move.workspace");
+    const sequenceId = id.parse(context.params.id);
+    const input = fromStageBulkSchema.parse(await readJson(context.request));
+    return await moveStageLeadsIntoSequence(context.db, sequenceId, input, actor(context));
+  });
   router.add("GET", "/marketing/sequences/:id/deliveries", async (context) => {
     requireSequences(context);
     await requirePermission(context, "email.sequences.read.workspace");

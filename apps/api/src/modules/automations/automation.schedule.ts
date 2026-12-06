@@ -78,3 +78,50 @@ export async function scheduleDueAutomations(database: typeof db, limit = 20) {
   }
   return { queued, flows: due.length };
 }
+/** Stage-dwell automations are evaluated continuously by the worker and deduped per stage entry. */
+export async function scheduleStageDwellAutomations(database: typeof db, limit = 50) {
+  const now = new Date();
+  const flows = await database.select().from(automationFlows).where(and(
+    eq(automationFlows.triggerType, "lead.stage_dwell"),
+    eq(automationFlows.status, "active"),
+    isNull(automationFlows.archivedAt),
+  )).limit(limit);
+  let queued = 0;
+  for (const flow of flows) {
+    const definition = automationDefinitionForFlow(flow);
+    const trigger = definition?.trigger;
+    if (!definition || trigger?.type !== "lead.stage_dwell" || !trigger.pipelineId || !trigger.stageId || trigger.days === undefined) continue;
+    const limitRuns = definition.limits?.dailyRuns ?? 200;
+    const used = await automationDailyRunCount(database, flow.id);
+    const remaining = Math.max(0, limitRuns - used);
+    if (!remaining) continue;
+    const dueAt = new Date(now.getTime() - trigger.days * 86_400_000);
+    const candidates = await database.select({ id: leads.id, stageEnteredAt: leads.stageEnteredAt }).from(leads).where(and(
+      eq(leads.workspaceId, flow.workspaceId),
+      eq(leads.pipelineId, trigger.pipelineId),
+      eq(leads.stageId, trigger.stageId),
+      isNull(leads.archivedAt),
+      lte(leads.stageEnteredAt, dueAt),
+    )).orderBy(asc(leads.stageEnteredAt)).limit(Math.min(remaining, 500));
+    for (const lead of candidates) {
+      const daysInStage = Math.floor((now.getTime() - lead.stageEnteredAt.getTime()) / 86_400_000);
+      const [run] = await database.insert(automationRuns).values({
+        workspaceId: flow.workspaceId,
+        automationId: flow.id,
+        eventType: "lead.stage_dwell",
+        resourceType: "lead",
+        resourceId: lead.id,
+        status: "queued",
+        input: { leadId: lead.id, pipelineId: trigger.pipelineId, stageId: trigger.stageId, stageEnteredAt: lead.stageEnteredAt.toISOString(), daysInStage },
+        flowVersion: flow.version,
+        definitionSnapshot: definition,
+        runAsMembershipId: flow.runAsMembershipId ?? flow.createdByMembershipId,
+        dedupeKey: `stage_dwell:${flow.id}:${lead.id}:${lead.stageEnteredAt.toISOString()}`,
+        depth: 0,
+        maxAttempts: 3,
+      }).onConflictDoNothing().returning({ id: automationRuns.id });
+      if (run) queued += 1;
+    }
+  }
+  return { queued, flows: flows.length };
+}

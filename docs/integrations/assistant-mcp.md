@@ -184,6 +184,8 @@ All read tools are marked `readOnlyHint: true`, `destructiveHint: false`, are id
 
 Projections intentionally omit notes, descriptions, custom fields, provider payloads, calendar sync state, creator emails and internal flags.
 
+`crm_list_activities` and `crm_get_activity` include `createdAt`, `updatedAt`, `ownerMembershipId` and, when the activity is visible and the owner membership/user is active, `owner: { userId, name }`. The `owner` field is omitted when the responsible identity is unavailable or unauthorized; it is not replaced with a fabricated name. Nullable `dueAt`, `startAt` and `endAt` remain present as `null` when the database value is null.
+
 ### ERP
 
 | Tool | Inputs | Required scope | Notes |
@@ -414,3 +416,18 @@ Then verify the CRM/ERP record, the `assistant_actions` receipt, the applied res
 - Write behavior with real data and real user permissions.
 
 Until those steps pass, describe the connector as a staging candidate, not as an installed production integration.
+
+## 16. n8n through the central gateway
+
+n8n is a second pre-registered MCP host on the same central gateway endpoint
+(`https://mcp.scalyns.cloud/mcp`). It uses HTTP Streamable, OAuth2 with PKCE
+S256, a pre-registered confidential client in `GATEWAY_CLIENTS_JSON`, and the
+exact n8n callback. DCR/CIMD remain disabled, so n8n must keep **Register Client
+Automatically** off and select **Grant Type PKCE**.
+
+The gateway accepts the full catalog when `GATEWAY_ALLOWED_SCOPES` and the
+tenant `allowed_scopes` include every requested scope. Each n8n credential is
+still bound to one tenant and workspace, and tenant RBAC, resource visibility,
+rate limits and audit apply to every call. See
+[n8n connector](../mcp/n8n-connector.md) for the credential, scope list,
+acceptance checks and troubleshooting.

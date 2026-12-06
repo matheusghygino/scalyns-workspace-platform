@@ -22,6 +22,7 @@ export function readCrmLocation(href = window.location.href) {
     page: normalizeCrmPage(url.searchParams.get("page")) ?? (url.searchParams.has("activityId") ? "activities" : url.searchParams.has("leadId") ? "pipeline" : url.searchParams.has("connector") ? "connectors" : readStoredPage()),
     workspaceId: url.searchParams.get("workspaceId") ?? "",
     invitation: url.searchParams.get("invitation"),
+    reset: url.searchParams.get("reset"),
   };
 }
 

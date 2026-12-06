@@ -1,6 +1,6 @@
 import { crmText as text } from "../../use-crm-locale";
 
-export type WorkflowTriggerType = "lead.created" | "lead.moved" | "lead.status_changed" | "lead.field_changed" | "activity.completed" | "communication.inbound" | "schedule.daily" | "manual";
+export type WorkflowTriggerType = "lead.created" | "lead.moved" | "lead.stage_dwell" | "lead.status_changed" | "lead.field_changed" | "activity.completed" | "communication.inbound" | "schedule.daily" | "manual";
 export type WorkflowStepType = "update_lead" | "move_stage" | "create_activity" | "create_note" | "send_email" | "send_sms" | "notify_slack" | "http_request" | "run_ai_analysis" | "enroll_in_sequence" | "cancel_sequence_enrollment" | "stop" | "wait" | "branch";
 export type WorkflowActionStepType = Exclude<WorkflowStepType, "wait" | "branch">;
 export type ConditionOperator = "equals" | "not_equals" | "contains" | "not_contains" | "exists" | "not_exists" | "gt" | "gte" | "lt" | "lte" | "in" | "not_in";
@@ -10,6 +10,7 @@ export interface WorkflowTrigger {
   pipelineId?: string;
   stageId?: string;
   fromStageId?: string;
+  days?: number;
   status?: "won" | "lost";
   activityType?: string;
   channelId?: string;
@@ -22,7 +23,7 @@ export interface WorkflowStep { id: string; type: WorkflowStepType; config: Reco
 export interface WorkflowDefinition { limits?: { dailyRuns: number }; version: 2; trigger: WorkflowTrigger; conditions?: WorkflowConditions; steps: WorkflowStep[] }
 export interface WorkflowTemplate { id: string; name: string; description: string; definition: WorkflowDefinition }
 
-export const triggerTypes: WorkflowTriggerType[] = ["lead.created", "lead.moved", "lead.status_changed", "lead.field_changed", "activity.completed", "communication.inbound", "schedule.daily", "manual"];
+export const triggerTypes: WorkflowTriggerType[] = ["lead.created", "lead.moved", "lead.stage_dwell", "lead.status_changed", "lead.field_changed", "activity.completed", "communication.inbound", "schedule.daily", "manual"];
 export const stepTypes: WorkflowStepType[] = ["update_lead", "move_stage", "create_activity", "create_note", "send_email", "send_sms", "notify_slack", "http_request", "run_ai_analysis", "enroll_in_sequence", "cancel_sequence_enrollment", "wait", "branch", "stop"];
 export const actionStepTypes: WorkflowActionStepType[] = ["update_lead", "move_stage", "create_activity", "create_note", "send_email", "send_sms", "notify_slack", "http_request", "run_ai_analysis", "enroll_in_sequence", "cancel_sequence_enrollment", "stop"];
 
@@ -30,6 +31,7 @@ export function triggerTypeLabel(type: WorkflowTriggerType) {
   const labels: Record<WorkflowTriggerType, [string, string]> = {
     "lead.created": ["When a lead is created", "Quando um lead é criado"],
     "lead.moved": ["When a lead changes stage", "Quando um lead muda de etapa"],
+    "lead.stage_dwell": ["After a lead stays in a stage", "Depois que um lead permanece em uma etapa"],
     "lead.status_changed": ["When a lead is won or lost", "Quando um lead é ganho ou perdido"],
     "lead.field_changed": ["When a lead field changes", "Quando um campo do lead muda"],
     "activity.completed": ["When an activity is completed", "Quando uma atividade é concluída"],
@@ -120,6 +122,7 @@ export function validateDefinition(definition: WorkflowDefinition): string[] {
     }
   };
   validateSteps(definition.steps, "");
+  if (definition.trigger.type === "lead.stage_dwell" && (!definition.trigger.pipelineId || !definition.trigger.stageId || definition.trigger.days === undefined)) errors.push(text("Choose a pipeline, a stage and the number of days.", "Escolha um pipeline, uma etapa e a quantidade de dias."));
   if (definition.trigger.type === "schedule.daily" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(definition.trigger.time ?? "")) errors.push(text("Choose a daily time in HH:MM format.", "Escolha um horário diário no formato HH:MM."));
   return errors;
 }

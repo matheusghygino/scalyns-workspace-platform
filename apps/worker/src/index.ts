@@ -1,17 +1,39 @@
 import { loadWorkerEnv } from "./shared/env.js";
 import { createLogger } from "./shared/logger.js";
 import { setTimeout as delay } from "node:timers/promises";
+import { writeFile } from "node:fs/promises";
 
 const env = loadWorkerEnv();
 const logger = createLogger(env.workerName);
+const heartbeatPath = process.env.WORKER_HEARTBEAT_PATH ?? "/tmp/scalyns-worker-heartbeat";
 let stopping = false;
 const shutdown = new AbortController();
 
+async function heartbeat() {
+  const now = new Date();
+  await writeFile(heartbeatPath, now.toISOString()).catch(() => undefined);
+  if (!env.internalJobToken) return;
+  await fetch(`${env.internalApiUrl.replace(/\/$/, "")}/internal/jobs/worker-heartbeat`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.internalJobToken}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      workerName: env.workerName,
+      version: process.env.APP_VERSION?.trim() || "1.17.0-rc.3",
+      build: process.env.GIT_SHA?.trim() || "unknown",
+      status: "ok",
+      metadata: { nodeEnv: env.nodeEnv, pollIntervalMs: env.pollIntervalMs },
+    }),
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => undefined);
+}
+void heartbeat();
+setInterval(() => void heartbeat(), Math.min(env.integrationPollIntervalMs, 30_000)).unref();
+
 if (!env.internalJobToken) throw new Error("INTERNAL_JOB_TOKEN is required");
 
-logger.info(env.demoMode ? "Demo worker started with sandbox cleanup only" : "Worker started with Jobber, Calendar, Email, SMS, integration runtime and workflows");
+logger.info(env.demoMode ? "Demo worker started with sandbox cleanup only" : "Worker started with Jobber, Calendar, Email, SMS, integration runtime, social media, reconciliation and workflows");
 
-void Promise.all([run(), env.demoMode ? Promise.resolve() : runIntegrations(), env.demoMode ? Promise.resolve() : runAutomations(), env.demoMode ? Promise.resolve() : runMarketingSequences()]).catch((error) => logger.error("Worker stopped", error));
+void Promise.all([run(), env.demoMode ? Promise.resolve() : runIntegrations(), env.demoMode ? Promise.resolve() : runSocialPublishing(), env.demoMode ? Promise.resolve() : runSocialSync(), env.demoMode ? Promise.resolve() : runAutomations(), env.demoMode ? Promise.resolve() : runMarketingSequences(), env.demoMode ? Promise.resolve() : runReconciliation(), env.demoMode ? Promise.resolve() : runReconciliationScans(), env.demoMode ? Promise.resolve() : runScheduledReconciliationScans()]).catch((error) => logger.error("Worker stopped", error));
 
 async function run() {
   while (!stopping) {
@@ -35,6 +57,20 @@ async function runIntegrations() {
   }
 }
 
+async function runSocialPublishing() {
+  while (!stopping) {
+    const processed = await callJob("/internal/jobs/social-publish-queue", "Social publish queue", true);
+    await sleep(processed ? 250 : env.integrationPollIntervalMs);
+  }
+}
+
+async function runSocialSync() {
+  while (!stopping) {
+    await callJob("/internal/jobs/social-sync-queue", "Social engagement sync", true);
+    await sleep(env.integrationPollIntervalMs);
+  }
+}
+
 async function runAutomations() {
   while (!stopping) {
     await callJob("/internal/jobs/automation-queue", "Automation queue", true);
@@ -46,6 +82,27 @@ async function runMarketingSequences() {
   while (!stopping) {
     await callJob("/internal/jobs/marketing-sequence-queue", "Marketing sequence queue", true);
     await sleep(env.integrationPollIntervalMs);
+  }
+}
+
+async function runReconciliation() {
+  while (!stopping) {
+    await callJob("/internal/jobs/reconciliation-queue", "Reconciliation queue", true);
+    await sleep(env.integrationPollIntervalMs);
+  }
+}
+
+async function runReconciliationScans() {
+  while (!stopping) {
+    await callJob("/internal/jobs/reconciliation-scan-queue", "Reconciliation scan queue", true);
+    await sleep(env.integrationPollIntervalMs);
+  }
+}
+
+async function runScheduledReconciliationScans() {
+  while (!stopping) {
+    await callJob("/internal/jobs/reconciliation-scan", "Scheduled reconciliation scan", true);
+    await sleep(env.pollIntervalMs);
   }
 }
 

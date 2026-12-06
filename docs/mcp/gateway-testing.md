@@ -61,7 +61,7 @@ Enable MCP OAuth on the tenant API with `MCP_ENABLED=true`, the shared resource 
 ```json
 {
   "client_id": "gateway-scalyns",
-  "client_name": "ChatGPT via Scalyns",
+  "client_name": "Scalyns MCP Gateway",
   "redirect_uris": ["https://auth.scalyns.cloud/oauth/tenant/callback"],
   "token_endpoint_auth_method": "client_secret_basic",
   "client_secret": "<32+ random characters>"
@@ -88,7 +88,7 @@ Set:
 
 - `GATEWAY_CHATGPT_CLIENT_ID` and `GATEWAY_CHATGPT_REDIRECT_URIS` to the exact values shown by ChatGPT.
 - `GATEWAY_TENANTS_JSON` with code `jsm`, `execution_mode: "direct"`, the tenant API metadata and the gateway/executor credentials.
-- `GATEWAY_ALLOWED_SCOPES` to the five read scopes.
+- `GATEWAY_ALLOWED_SCOPES` to the scope policy this deployment should expose. `.env.example` lists the full catalog; trim it for read-only pilots. Reconciliation tools currently use existing CRM read scopes and `crm.actions.write`, so no additional consent scope is required for the current catalog. Dedicated reconciliation scopes remain advertised for future use.
 - A new `GATEWAY_STORAGE_KEY`.
 
 Start:
@@ -147,6 +147,32 @@ Quais são as oportunidades abertas do pipeline?
 
 11. Confirm a write tool is not listed; if it is, check the tenant `allowed_scopes` in the gateway registry.
 
+## 5.1 n8n test
+
+1. Add the n8n client to `GATEWAY_CLIENTS_JSON` with the exact callback
+   `https://n8n.scalyns.com/rest/oauth2-credential/callback`.
+2. Restart the gateway and confirm `GATEWAY_CLIENTS_JSON` is present in the
+   container environment.
+3. In n8n, create an **MCP OAuth2 API** credential with:
+   - Register Client Automatically: off
+   - Grant Type: PKCE
+   - Authorization URL: `https://auth.scalyns.cloud/oauth/authorize`
+   - Access Token URL: `https://auth.scalyns.cloud/oauth/token`
+   - Client ID/secret from `GATEWAY_CLIENTS_JSON`
+   - Authentication matching `client_secret_basic`/`client_secret_post`
+   - Scope list containing the desired tools
+   - Resource URL: `https://mcp.scalyns.cloud/mcp`
+4. Connect, enter workspace code `jsm`, complete tenant login/consent, and
+   approve the scopes.
+5. Add an **MCP Client** node with HTTP Streamable and call a read tool.
+6. Call one allowed write tool and verify the tenant receipt/audit entry.
+7. Try the wrong secret, the wrong auth method, an empty Resource URL, and an
+   SSE-only node; each must fail with the documented error.
+8. Revoke the tenant connection and confirm the next n8n tool call fails.
+
+The detailed configuration and troubleshooting are in
+[n8n connector](n8n-connector.md).
+
 ## 6. Negative tests
 
 - Use a wrong workspace code; the gateway must not route.
@@ -163,8 +189,9 @@ The gateway logs should include correlation, tenant ID and outcome — never bea
 
 Do not call the connector “production ready” until:
 
-- the gateway is deployed with `v0.2.0` or later and at least one `direct` tenant;
+- the gateway is deployed with the multi-client OAuth version and at least one `direct` tenant;
 - the ChatGPT Client ID/redirect are configured;
+- the n8n Client ID/redirect/secret are configured if n8n is enabled;
 - one real read returns authorized data without a tenant MCP service;
 - revocation and tenant disable are validated;
 - cross-tenant isolation is validated with two tenants;

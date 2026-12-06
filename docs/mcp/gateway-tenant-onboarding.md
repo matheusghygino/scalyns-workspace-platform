@@ -35,7 +35,7 @@ Add one client to the tenant's `MCP_OAUTH_CLIENTS_JSON`, preserving existing cli
 ```json
 {
   "client_id": "gateway-scalyns",
-  "client_name": "ChatGPT via Scalyns",
+  "client_name": "Scalyns MCP Gateway",
   "redirect_uris": [
     "https://auth.scalyns.cloud/oauth/tenant/callback"
   ],
@@ -93,6 +93,17 @@ The gateway encrypts both client secrets before storing them. Never put tenant d
 ### Confirmed CRM writes
 
 The default gateway configuration is read-only. To enable the explicit prepare/review/apply CRM protocol for one tenant, add `crm.actions.write` to both the gateway's `GATEWAY_ALLOWED_SCOPES` and that tenant's `allowed_scopes`, then require a new ChatGPT consent. Do not enable the legacy direct write scopes for this workflow.
+
+For compatibility with existing ChatGPT connections, reconciliation tools now use the already-consented CRM scopes: reads use `crm.leads.read`/`crm.contacts.read`/`crm.activities.read`, and scan/config/apply/revert use `crm.actions.write`. The dedicated `crm.reconciliation.read`/`crm.reconciliation.write` scopes may remain advertised for future use, but are not required by the current tool catalog. Native `reconciliation.read.workspace`, `reconciliation.manage.workspace`, `reconciliation.apply.workspace` and underlying resource permissions are still enforced by the tenant API.
+
+### Full catalog (n8n)
+
+To expose the full tool catalog to n8n, set `GATEWAY_ALLOWED_SCOPES` and this
+tenant's `allowed_scopes` to the complete list in
+[n8n connector](n8n-connector.md#1-register-the-n8n-client-in-the-gateway). The
+same gateway tenant client is reused; no additional tenant OAuth client is
+needed for n8n. The consenting n8n user/role must allow every requested scope,
+and the tenant still enforces RBAC and resource visibility on each call.
 
 After the first boot, use the control-plane tools:
 

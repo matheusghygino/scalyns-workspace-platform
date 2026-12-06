@@ -1,27 +1,33 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import { assistantAccessEvents, assistantRateBuckets, communicationConversations, communicationMessages, type db } from "@scalyns/db";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { assistantAccessEvents, assistantRateBuckets, communicationConversations, communicationMessages, users, workerHeartbeats, workspaceMemberships, type db } from "@scalyns/db";
 import { assistantTools, assistantResultSchema, requiredAssistantScopes, type AssistantQueryResult, type AssistantToolName } from "@scalyns/api-contracts";
 import { ApiError, badRequest, forbidden, notFound, unauthorized } from "../../shared/http/errors.js";
 import { resolveMembershipPermissions } from "../../shared/rbac/permissions.js";
 import { accessibleAssistantScopes, boundGrant } from "../oauth/oauth.grants.js";
 import { listWorkspaces } from "../workspaces/workspace.service.js";
 import { countVisibleContacts, getContact, listContacts } from "../contacts/contacts.service.js";
-import { getOrganization } from "../organizations/organizations.service.js";
-import { countVisibleLeads, getLead, getPipeline, listLeads, listPipelines, listStages, summarizePipelineLeads } from "../pipelines/pipeline.service.js";
+import { getOrganization, listOrganizations } from "../organizations/organizations.service.js";
+import { countVisibleLeads, getLead, getPipeline, listLeads, listPipelines, listStages, previewLeadArchiveBatch, summarizePipelineLeads } from "../pipelines/pipeline.service.js";
 import { getActivity, listActivities } from "../activities/activity.service.js";
 import * as erp from "../erp/erp.service.js";
 import { getErpDashboardAnalytics, getErpDashboardDetails } from "../erp/erp.dashboard.repository.js";
 import { erpDashboardDetailsSchema, erpDashboardQuerySchema } from "../erp/erp.dashboard.validators.js";
 import { listCustomersQuerySchema, listVendorsQuerySchema, listItemsQuerySchema, listQuotesQuerySchema, listOrdersQuerySchema, listInvoicesQuerySchema, listExpensesQuerySchema } from "../erp/erp.validators.js";
 import { integrationReadWhere } from "../integrations/integration.policy.js";
-import { automationOptions, getAutomationDto, listAutomations } from "../automations/automation.service.js";
+import { automationOptions, getAutomationDto, listAutomationRuns, listAutomations, listRecentAutomationRuns } from "../automations/automation.service.js";
 import { estimateCampaignRecipients, getCampaign as getEmailCampaign, listCampaigns } from "../email/email.service.js";
 import { campaignEstimateSchema } from "../email/email.validators.js";
 import { estimateSmsCampaignRecipients, getSmsCampaign, listSmsCampaigns } from "../sms-marketing/sms-marketing.service.js";
 import { getMarketingSequence, listMarketingSequences, previewMarketingSequence } from "../marketing-sequences/marketing-sequence.service.js";
 import { smsCampaignEstimateSchema } from "../sms-marketing/sms-marketing.validators.js";
 import { hasPermission } from "../../shared/rbac/permission-checks.js";
+import { contactOperationalTimeline, getReconciliationCase, getReconciliationConfig, listReconciliationCases, listReconciliationChanges, listReconciliationLogs, listReconciliationReviewCases, previewReconciliationBatch, reconciliationOverview } from "../reconciliation/reconciliation.service.js";
+import { getReconciliationScanRun, listReconciliationScanRuns } from "../reconciliation/reconciliation.runs.js";
+import { getWorkRequest, listWorkRequests } from "../work-requests/work-request.service.js";
+import { listWorkRequestsQuerySchema } from "../work-requests/work-request.validators.js";
+import { resolveResourceAccess } from "../../shared/rbac/resource-access.js";
+import { assistantContractResponse } from "../../shared/runtime-info.js";
 
 export interface AssistantActor { userId: string; workspaceId: string; membershipId: string; scopes: string[]; providerGrantId?: string; grantId?: string; origin: "mcp" | "internal"; correlationId?: string; allowedApps?: Array<"crm" | "erp"> }
 type Access = NonNullable<Awaited<ReturnType<typeof resolveMembershipPermissions>>>;
@@ -29,10 +35,71 @@ type Row = Record<string, unknown>;
 function project(row: object, keys: readonly string[]): Row { const value = row as Row; return Object.fromEntries(keys.filter((key) => value[key] !== undefined).map((key) => [key, typeof value[key] === "string" ? (value[key] as string).slice(0, 1000) : value[key]])); }
 const contactFields = ["id", "type", "fullName", "firstName", "lastName", "primaryEmail", "primaryPhone"];
 const leadFields = ["id", "title", "status", "recordKind", "pipelineId", "stageId", "valueAmount", "valueCurrency", "createdAt", "updatedAt"];
-const activityFields = ["id", "title", "type", "status", "priority", "dueAt", "startAt", "endAt", "timezone"];
+const activityFields = ["id", "title", "type", "status", "priority", "dueAt", "startAt", "endAt", "timezone", "createdAt", "updatedAt", "ownerMembershipId"];
+const workRequestFields = ["id", "title", "status", "priority", "dueDate", "startDate", "ownerMembershipId", "contactId", "organizationId", "relatedProjectRef", "completedAt", "createdAt", "updatedAt"];
 const documentFields = ["id", "number", "description", "status", "type", "customerName", "vendorName", "currency", "subtotal", "discountTotal", "taxTotal", "total", "amount", "amountPaid", "balanceDue", "issueDate", "dueDate", "createdAt", "updatedAt"];
+async function activeActivityOwnerIds(database: typeof db, workspaceId: string, ownerMembershipIds: string[]): Promise<Set<string>> {
+  const ids = [...new Set(ownerMembershipIds.filter((id) => typeof id === "string" && id))];
+  if (!ids.length) return new Set();
+  const rows = await database.select({ id: workspaceMemberships.id }).from(workspaceMemberships)
+    .innerJoin(users, and(eq(users.id, workspaceMemberships.userId), eq(users.status, "active"), isNull(users.archivedAt)))
+    .where(and(eq(workspaceMemberships.workspaceId, workspaceId), inArray(workspaceMemberships.id, ids), eq(workspaceMemberships.status, "active"), isNull(workspaceMemberships.archivedAt)));
+  return new Set(rows.map((row) => row.id));
+}
+function activityProjection(row: Row, activeOwnerIds: Set<string>): Row {
+  const projected = project(row, activityFields);
+  const ownerMembershipId = typeof row.ownerMembershipId === "string" ? row.ownerMembershipId : "";
+  const owner = row.owner as Row | null;
+  const ownerName = typeof owner?.name === "string" ? owner.name.trim() : "";
+  if (ownerMembershipId && activeOwnerIds.has(ownerMembershipId) && typeof owner?.id === "string" && ownerName) {
+    projected.owner = { userId: owner.id, name: ownerName.slice(0, 1000) };
+  }
+  return projected;
+}
 function source(app: "crm" | "erp" | "workspace", kind: string, id: string, label: string): AssistantQueryResult["sources"][number] { return { app, kind, id, label: label.slice(0, 200) }; }
 function output(data: unknown, extra: Partial<AssistantQueryResult> = {}): AssistantQueryResult { return assistantResultSchema.parse(JSON.parse(JSON.stringify({ data, truncated: false, sources: [], ...extra }))); }
+function reconciliationCaseProjection(row: Awaited<ReturnType<typeof listReconciliationCases>>["cases"][number] | Awaited<ReturnType<typeof getReconciliationCase>>["case"]) {
+  return {
+    id: row.id,
+    provider: row.provider,
+    caseType: row.caseType,
+    entityType: row.entityType,
+    entityId: row.entityId,
+    contactId: row.contactId,
+    leadId: row.leadId,
+    activityId: row.activityId,
+    workRequestId: row.workRequestId,
+    status: row.status,
+    severity: row.severity,
+    classification: row.classification,
+    confidence: row.confidence,
+    title: row.title,
+    summary: row.summary,
+    evidence: row.evidence.slice(0, 20),
+    conflicts: row.conflicts.slice(0, 20),
+    proposal: row.proposal,
+    automationMode: row.automationMode,
+    version: row.version,
+    firstSeenAt: row.firstSeenAt,
+    lastSeenAt: row.lastSeenAt,
+    updatedAt: row.updatedAt,
+  };
+}
+function scanRunView(run: Awaited<ReturnType<typeof listReconciliationScanRuns>>[number]) {
+  return {
+    id: run.id,
+    mode: run.mode,
+    state: run.state,
+    result: run.result,
+    error: run.error,
+    attempts: run.attempts,
+    maxAttempts: run.maxAttempts,
+    heartbeatAt: run.heartbeatAt?.toISOString() ?? null,
+    requestedAt: run.requestedAt.toISOString(),
+    startedAt: run.startedAt?.toISOString() ?? null,
+    completedAt: run.completedAt?.toISOString() ?? null,
+  };
+}
 function scoped(access: Access, domain: string): "self" | "team" | "workspace" {
   for (const level of ["workspace", "team", "self"] as const) if (access.permissions.includes(`${domain}.read.${level}`)) return level;
   throw forbidden("permission_denied");
@@ -134,11 +201,36 @@ async function invoke(database: typeof db, actor: AssistantActor, access: Access
       const rows = await listWorkspaces(database, actor.userId);
       return output(rows.slice(0, 50).map((row) => ({ id: row.workspace.id, name: row.workspace.name.slice(0, 200), granted: row.workspace.id === actor.workspaceId })), { truncated: rows.length > 50 });
     }
+    case "workspace_get_runtime_diagnostics": {
+      if (!hasPermission(access.permissions, "workspace.read.workspace")) throw forbidden("permission_denied");
+      const heartbeats = await database.select().from(workerHeartbeats).orderBy(desc(workerHeartbeats.lastSeenAt)).limit(20);
+      const now = Date.now();
+      const contract = assistantContractResponse();
+      return output({
+        workspaceId: actor.workspaceId,
+        api: { version: contract.version, commit: contract.commit, buildTime: contract.buildTime },
+        contract: { version: contract.contractVersion, catalogHash: contract.catalogHash, catalog: contract.catalog },
+        workers: heartbeats.map((row) => ({
+          workerName: row.workerName,
+          version: row.version,
+          build: row.build,
+          status: row.status,
+          lastSeenAt: row.lastSeenAt.toISOString(),
+          stale: now - row.lastSeenAt.getTime() > 120_000,
+        })),
+      });
+    }
     case "crm_search_contacts": {
       const p = assistantTools[name].input.parse(input); const scope = scoped(access, "contacts");
       const filters = { search: p.term, type: p.type, limit: p.limit, page: p.page, searchRelations: false };
       const rows = await listContacts(database, { ...crmActor, scope, filters }); const total = await countVisibleContacts(database, { ...crmActor, scope, filters });
       return output(rows.map((row) => project(row.contact, ["id", "type", "fullName", "firstName", "lastName"])), { page: p.page, limit: p.limit, total, hasMore: p.page * p.limit < total, sources: rows.map((row) => source("crm", "contact", row.contact.id, row.contact.fullName ?? "Contact")) });
+    }
+    case "crm_list_organizations": {
+      const p = assistantTools[name].input.parse(input); const scope = scoped(access, "contacts");
+      const result = await listOrganizations(database, actor.workspaceId, { limit: p.limit + 1, page: p.page, search: p.search }, { membershipId: actor.membershipId, scope });
+      const rows = result.slice(0, p.limit);
+      return output(rows.map((row) => project(row, ["id", "name", "domain", "sector"])), { page: p.page, limit: p.limit, hasMore: result.length > p.limit, sources: rows.map((row) => source("crm", "organization", String(row.id), String(row.name))) });
     }
     case "crm_get_contact": {
       const p = assistantTools[name].input.parse(input); const row = await contact(p.id);
@@ -169,19 +261,25 @@ async function invoke(database: typeof db, actor: AssistantActor, access: Access
       if (relatedOrganization) { const org = relatedOrganization as Row; refs.push(source("crm", "organization", String(org.id), String(org.name))); }
       return output({ ...project(row, leadFields), contact: relatedContact, organization: relatedOrganization }, { sources: refs });
     }
+    case "crm_preview_lead_archive_batch": {
+      const p = assistantTools[name].input.parse(input);
+      return output(await previewLeadArchiveBatch(database, actor.workspaceId, actor.membershipId, p.items));
+    }
     case "crm_get_pipeline_summary": {
       const p = assistantTools[name].input.parse(input); await getPipeline(database, actor.workspaceId, p.id, actor.membershipId);
       return output(await summarizePipelineLeads(database, { ...crmActor, pipelineId: p.id, scope: scoped(access, "leads"), filters: { ownerMembershipId: p.ownerMembershipId, search: p.search, searchRelations: false }, timezone: p.timezone }), { sources: [source("crm", "pipeline", p.id, "Pipeline summary")] });
     }
-    case "crm_list_activities": {
-      const p = assistantTools[name].input.parse(input); const rows = await listActivities(database, { ...crmActor, scope: scoped(access, "activities"), filters: { ...p, offset: (p.page - 1) * p.limit } });
-      return output(rows.activities.map((row) => project(row, activityFields)), { page: p.page, limit: p.limit, total: rows.pagination.total, hasMore: rows.pagination.hasMore, sources: rows.activities.map((row) => source("crm", "activity", row.id, row.title)) });
-    }
-    case "crm_get_activity": {
-      const p = assistantTools[name].input.parse(input); const row = await getActivity(database, { ...crmActor, scope: scoped(access, "activities"), activityId: p.id });
-      if (row.archivedAt || row.status === "archived") throw notFound("activity_not_found");
-      return output(project(row, activityFields), { sources: [source("crm", "activity", row.id, row.title)] });
-    }
+      case "crm_list_activities": {
+        const p = assistantTools[name].input.parse(input); const rows = await listActivities(database, { ...crmActor, scope: scoped(access, "activities"), filters: { ...p, offset: (p.page - 1) * p.limit } });
+        const activeOwnerIds = await activeActivityOwnerIds(database, actor.workspaceId, rows.activities.map((row) => row.ownerMembershipId));
+        return output(rows.activities.map((row) => activityProjection(row, activeOwnerIds)), { page: p.page, limit: p.limit, total: rows.pagination.total, hasMore: rows.pagination.hasMore, sources: rows.activities.map((row) => source("crm", "activity", row.id, row.title)) });
+      }
+      case "crm_get_activity": {
+        const p = assistantTools[name].input.parse(input); const row = await getActivity(database, { ...crmActor, scope: scoped(access, "activities"), activityId: p.id });
+        if (row.archivedAt || row.status === "archived") throw notFound("activity_not_found");
+        const activeOwnerIds = await activeActivityOwnerIds(database, actor.workspaceId, [row.ownerMembershipId]);
+        return output(activityProjection(row, activeOwnerIds), { sources: [source("crm", "activity", row.id, row.title)] });
+      }
     case "crm_get_quo_conversation_evidence": {
       const p = assistantTools[name].input.parse(input);
       const [conversation] = await database.select().from(communicationConversations).where(and(
@@ -228,6 +326,14 @@ async function invoke(database: typeof db, actor: AssistantActor, access: Access
       const flow = await getAutomationDto(database, p.id, { membershipId: actor.membershipId, workspaceId: actor.workspaceId });
       return output(project(flow, ["id", "name", "description", "status", "triggerType", "definition", "version", "activatedAt", "updatedAt"]), { sources: [source("crm", "automation", flow.id, flow.name)] });
     }
+    case "crm_list_automation_runs": {
+      if (!hasPermission(access.permissions, "automations.manage.workspace")) throw forbidden("permission_denied");
+      const p = assistantTools[name].input.parse(input);
+      const rows = p.automationId
+        ? (await listAutomationRuns(database, p.automationId, { membershipId: actor.membershipId, workspaceId: actor.workspaceId })).slice(0, p.limit)
+        : await listRecentAutomationRuns(database, actor.workspaceId, p.limit);
+      return output(rows.map((row) => ({ id: row.id, automationId: row.automationId, automationName: "automationName" in row ? row.automationName : null, eventType: row.eventType, resourceType: row.resourceType, resourceId: row.resourceId, status: row.status, flowVersion: row.flowVersion, attempts: row.attempts, maxAttempts: row.maxAttempts, hasError: Boolean(row.error), createdAt: row.createdAt, startedAt: row.startedAt, completedAt: row.completedAt })));
+    }
     case "crm_list_email_campaigns": {
       if (!hasPermission(access.permissions, "email.campaigns.manage.workspace")) throw forbidden("permission_denied");
       const rows = await listCampaigns(database, { workspaceId: actor.workspaceId });
@@ -267,6 +373,97 @@ async function invoke(database: typeof db, actor: AssistantActor, access: Access
       if (!hasPermission(access.permissions, "sms.campaigns.manage.workspace")) throw forbidden("permission_denied");
       const p = assistantTools[name].input.parse(input);
       return output(await estimateSmsCampaignRecipients(database, smsCampaignEstimateSchema.parse({ segmentConfig: p.segmentConfig }), { workspaceId: actor.workspaceId }));
+    }
+    case "crm_get_reconciliation_overview": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      return output(await reconciliationOverview(database, actor.workspaceId));
+    }
+    case "crm_get_reconciliation_config": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      return output(await getReconciliationConfig(database, actor.workspaceId));
+    }
+    case "crm_list_reconciliation_cases": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      const p = assistantTools[name].input.parse(input);
+      const result = await listReconciliationCases(database, actor.workspaceId, { ...p, offset: (p.page - 1) * p.limit });
+      return output(result.cases.map(reconciliationCaseProjection), { page: p.page, limit: p.limit, total: result.total, hasMore: p.page * p.limit < result.total, sources: result.cases.map((row) => source("crm", "reconciliation_case", row.id, row.title)) });
+    }
+    case "crm_get_reconciliation_case": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      const p = assistantTools[name].input.parse(input);
+      const result = await getReconciliationCase(database, actor.workspaceId, p.id);
+      return output({ case: reconciliationCaseProjection(result.case), events: result.events.slice(-50), effects: result.effects }, { sources: [source("crm", "reconciliation_case", result.case.id, result.case.title)] });
+    }
+    case "crm_list_reconciliation_duplicates": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      const p = assistantTools[name].input.parse(input);
+      const [contacts, leads] = await Promise.all([
+        listReconciliationCases(database, actor.workspaceId, { caseType: "possible_duplicate_contacts", limit: p.limit, offset: (p.page - 1) * p.limit }),
+        listReconciliationCases(database, actor.workspaceId, { caseType: "possible_duplicate_opportunities", limit: p.limit, offset: 0 }),
+      ]);
+      const rows = [...contacts.cases, ...leads.cases].slice(0, p.limit);
+      return output(rows.map(reconciliationCaseProjection), { page: p.page, limit: p.limit, total: contacts.total + leads.total, hasMore: contacts.total + leads.total > p.page * p.limit, sources: rows.map((row) => source("crm", "reconciliation_case", row.id, row.title)) });
+    }
+    case "crm_list_reconciliation_logs": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      const p = assistantTools[name].input.parse(input);
+      const result = await listReconciliationLogs(database, actor.workspaceId, { ...p, offset: (p.page - 1) * p.limit });
+      return output(result.logs, { page: p.page, limit: p.limit, total: result.total, hasMore: p.page * p.limit < result.total });
+    }
+    case "crm_get_contact_operational_timeline": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      const p = assistantTools[name].input.parse(input);
+      await getContact(database, { ...crmActor, scope: scoped(access, "contacts"), contactId: p.contactId });
+      const result = await contactOperationalTimeline(database, actor.workspaceId, p.contactId, p.limit);
+      return output({ contact: result.contact, items: result.items.slice(0, p.limit) }, { truncated: result.items.length > p.limit, sources: [source("crm", "contact", result.contact.id, result.contact.fullName ?? "Contact")] });
+    }
+    case "crm_get_reconciliation_scan": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      const p = assistantTools[name].input.parse(input);
+      if (p.runId) {
+        const run = await getReconciliationScanRun(database, actor.workspaceId, p.runId);
+        return output(scanRunView(run), { sources: [source("crm", "reconciliation_scan", run.id, "Reconciliation scan")] });
+      }
+      const runs = await listReconciliationScanRuns(database, actor.workspaceId, { limit: 1 });
+      if (!runs[0]) return output(null);
+      return output(scanRunView(runs[0]), { sources: [source("crm", "reconciliation_scan", runs[0].id, "Reconciliation scan")] });
+    }
+    case "crm_list_reconciliation_scan_runs": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      const p = assistantTools[name].input.parse(input);
+      const runs = await listReconciliationScanRuns(database, actor.workspaceId, { limit: p.limit, offset: (p.page - 1) * p.limit });
+      return output(runs.map(scanRunView), { page: p.page, limit: p.limit, hasMore: runs.length === p.limit, sources: runs.map((run) => source("crm", "reconciliation_scan", run.id, "Reconciliation scan")) });
+    }
+    case "crm_list_reconciliation_changes": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      const p = assistantTools[name].input.parse(input);
+      const rows = await listReconciliationChanges(database, actor.workspaceId, { ...p, offset: (p.page - 1) * p.limit });
+      return output(rows, { page: p.page, limit: p.limit, hasMore: rows.length === p.limit });
+    }
+    case "crm_list_reconciliation_review": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      const p = assistantTools[name].input.parse(input);
+      const result = await listReconciliationReviewCases(database, actor.workspaceId, { limit: p.limit, offset: (p.page - 1) * p.limit });
+      return output(result.cases.map(reconciliationCaseProjection), { page: p.page, limit: p.limit, total: result.total, hasMore: p.page * p.limit < result.total, sources: result.cases.map((row) => source("crm", "reconciliation_case", row.id, row.title)) });
+    }
+    case "crm_preview_reconciliation_batch": {
+      if (!hasPermission(access.permissions, "reconciliation.read.workspace")) throw forbidden("permission_denied");
+      const p = assistantTools[name].input.parse(input);
+      const rows = await previewReconciliationBatch(database, actor.workspaceId, p.caseIds);
+      return output(rows.map((row) => ({ ...reconciliationCaseProjection(row), canApply: row.canApply, requiresReview: row.requiresReview })), { sources: rows.map((row) => source("crm", "reconciliation_case", row.id, row.title)) });
+    }
+    case "crm_list_work_requests": {
+      const p = assistantTools[name].input.parse(input);
+      const resourceAccess = await resolveResourceAccess(database, actor.workspaceId, actor.membershipId);
+      const filters = listWorkRequestsQuerySchema.parse({ ...p, offset: (p.page - 1) * p.limit });
+      const result = await listWorkRequests(database, { access: resourceAccess, filters });
+      return output(result.workRequests.map((row) => project(row, workRequestFields)), { page: p.page, limit: p.limit, total: result.total, hasMore: p.page * p.limit < result.total, sources: result.workRequests.map((row) => source("crm", "work_request", row.id, row.title)) });
+    }
+    case "crm_get_work_request": {
+      const p = assistantTools[name].input.parse(input);
+      const resourceAccess = await resolveResourceAccess(database, actor.workspaceId, actor.membershipId);
+      const row = await getWorkRequest(database, { access: resourceAccess, workRequestId: p.id });
+      return output(project(row, workRequestFields), { sources: [source("crm", "work_request", row.id, row.title)] });
     }
     case "crm_list_marketing_sequences": {
       if (!hasPermission(access.permissions, "email.sequences.read.workspace")) throw forbidden("permission_denied");

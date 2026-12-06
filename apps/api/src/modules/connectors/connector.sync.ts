@@ -1,6 +1,6 @@
 import type { db } from "@scalyns/db";
 import { createHash } from "node:crypto";
-import { analyticsDatasets, analyticsMetrics, analyticsDimensions, connectorConfigs, jobberClients, jobberInvoices, jobberJobs, jobberRequests, jobberSyncRuns, jobberSyncState, jobberVisits, oauthTokens } from "@scalyns/db";
+import { analyticsDatasets, analyticsMetrics, analyticsDimensions, connectorConfigs, jobberClients, jobberInvoices, jobberJobs, jobberQuotes, jobberRequests, jobberSyncRuns, jobberSyncState, jobberVisits, oauthTokens } from "@scalyns/db";
 import { and, asc, desc, eq, isNull, lte, or } from "drizzle-orm";
 
 import { decryptSecret, encryptSecret } from "../../shared/crypto/secrets.js";
@@ -221,6 +221,7 @@ async function fetchJobberSummary(accessToken: string, syncState: Record<string,
   });
   const clients = await fetchJobberEntity(accessToken, "clients", "id name isCompany isLead createdAt updatedAt jobberWebUri defaultEmails phones { number }", errors, cursors, syncState.clients?.lastCursor, execution);
   const requests = await fetchJobberEntity(accessToken, "requests", "id title requestStatus source contactName email phone createdAt updatedAt jobberWebUri client { id name }", errors, cursors, syncState.requests?.lastCursor, execution);
+  const quotes = await fetchJobberEntity(accessToken, "quotes", "id quoteNumber title quoteStatus sentAt acceptedAt createdAt updatedAt jobberWebUri client { id name }", errors, cursors, syncState.quotes?.lastCursor, execution);
   const jobs = await fetchJobberEntity(accessToken, "jobs", "id jobNumber title jobStatus jobType total startAt endAt completedAt createdAt updatedAt jobberWebUri client { id name }", errors, cursors, syncState.jobs?.lastCursor, execution);
   const visits = await fetchJobberEntity(accessToken, "visits", "id title visitStatus isComplete startAt endAt completedAt createdAt job { id jobNumber title } client { id name }", errors, cursors, syncState.visits?.lastCursor, execution);
   const invoices = await fetchJobberEntity(accessToken, "invoices", "id invoiceNumber invoiceStatus subject issuedDate dueDate receivedDate createdAt updatedAt jobberWebUri client { id name }", errors, cursors, syncState.invoices?.lastCursor, execution);
@@ -230,9 +231,9 @@ async function fetchJobberSummary(accessToken: string, syncState: Record<string,
     errors,
     fetchedAt: new Date().toISOString(),
     mode: "read_only",
-    records: { clients, invoices, jobs, requests, visits },
-    samples: { clients: clients.slice(0, 10), invoices: invoices.slice(0, 10), jobs: jobs.slice(0, 10), requests: requests.slice(0, 10), visits: visits.slice(0, 10) },
-    sampleCounts: { clients: clients.length, invoices: invoices.length, jobs: jobs.length, requests: requests.length, visits: visits.length },
+    records: { clients, invoices, jobs, quotes, requests, visits },
+    samples: { clients: clients.slice(0, 10), invoices: invoices.slice(0, 10), jobs: jobs.slice(0, 10), quotes: quotes.slice(0, 10), requests: requests.slice(0, 10), visits: visits.slice(0, 10) },
+    sampleCounts: { clients: clients.length, invoices: invoices.length, jobs: jobs.length, quotes: quotes.length, requests: requests.length, visits: visits.length },
   };
 }
 
@@ -363,6 +364,7 @@ async function persistJobberSummary(database: typeof db, connectorConfigId: stri
   const records = objectValue(summary.records);
   await upsertJobberClients(database, connectorConfigId, workspaceId, arrayValue(records.clients), syncedAt);
   await upsertJobberRequests(database, connectorConfigId, workspaceId, arrayValue(records.requests), syncedAt);
+  await upsertJobberQuotes(database, connectorConfigId, workspaceId, arrayValue(records.quotes), syncedAt);
   await upsertJobberJobs(database, connectorConfigId, workspaceId, arrayValue(records.jobs), syncedAt);
   await upsertJobberVisits(database, connectorConfigId, workspaceId, arrayValue(records.visits), syncedAt);
   await upsertJobberInvoices(database, connectorConfigId, workspaceId, arrayValue(records.invoices), syncedAt);
@@ -410,6 +412,16 @@ async function upsertJobberRequests(database: typeof db, connectorConfigId: stri
     const client = objectValue(row.client);
     const payload = { clientJobberId: stringValue(client.id), clientName: stringValue(client.name), connectorConfigId, contactName: stringValue(row.contactName), email: stringValue(row.email), jobberCreatedAt: dateValue(row.createdAt), jobberId, jobberUpdatedAt: dateValue(row.updatedAt), jobberWebUri: stringValue(row.jobberWebUri), phone: stringValue(row.phone), rawPayload: row, requestStatus: stringValue(row.requestStatus), source: stringValue(row.source), syncedAt, title: stringValue(row.title), workspaceId };
     await database.insert(jobberRequests).values(payload).onConflictDoUpdate({ target: [jobberRequests.connectorConfigId, jobberRequests.jobberId], set: { ...payload, updatedAt: new Date() } });
+  }
+}
+
+async function upsertJobberQuotes(database: typeof db, connectorConfigId: string, workspaceId: string, rows: Record<string, unknown>[], syncedAt: Date) {
+  for (const row of rows) {
+    const jobberId = stringValue(row.id);
+    if (!jobberId) continue;
+    const client = objectValue(row.client);
+    const payload = { acceptedAt: dateValue(row.acceptedAt), clientJobberId: stringValue(client.id), clientName: stringValue(client.name), connectorConfigId, jobberCreatedAt: dateValue(row.createdAt), jobberId, jobberUpdatedAt: dateValue(row.updatedAt), jobberWebUri: stringValue(row.jobberWebUri), quoteNumber: stringValue(row.quoteNumber), quoteStatus: stringValue(row.quoteStatus), rawPayload: row, sentAt: dateValue(row.sentAt), syncedAt, title: stringValue(row.title), workspaceId };
+    await database.insert(jobberQuotes).values(payload).onConflictDoUpdate({ target: [jobberQuotes.connectorConfigId, jobberQuotes.jobberId], set: { ...payload, updatedAt: new Date() } });
   }
 }
 

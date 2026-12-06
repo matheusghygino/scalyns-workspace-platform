@@ -6,6 +6,8 @@ import { createAuditLog } from "../audit/audit.repository.js";
 import { copyDefaultRolesToWorkspace } from "../workspaces/workspace.bootstrap.js";
 import { hashPassword, verifyPassword } from "../../shared/auth/passwords.js";
 import { createOpaqueToken, hashToken } from "../../shared/auth/tokens.js";
+import { platformAppUrl, sendPlatformPasswordResetEmail } from "../../shared/email/platform.js";
+import type { ApiEnv } from "../../shared/env.js";
 import { conflict, forbidden, unauthorized } from "../../shared/http/errors.js";
 import { resolveMembershipPermissions } from "../../shared/rbac/permissions.js";
 import { isProductAppKey } from "../../shared/rbac/app-keys.js";
@@ -129,21 +131,52 @@ export async function logout(database: typeof db, sessionId: string): Promise<vo
   await database.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.id, sessionId));
 }
 
-export async function forgotPassword(database: typeof db, email: string): Promise<{ requested: true }> {
-  const [user] = await database.select().from(users).where(eq(users.email, email)).limit(1);
+export type PasswordResetSourceApp = "crm" | "erp" | "workspace";
 
-  if (!user) {
+const passwordResetTtlMinutes = 60;
+
+export async function forgotPassword(
+  database: typeof db,
+  input: { email: string; sourceApp?: PasswordResetSourceApp },
+  env: ApiEnv,
+): Promise<{ requested: true }> {
+  const [user] = await database.select().from(users).where(eq(users.email, input.email)).limit(1);
+
+  // Only active accounts can receive reset credentials. The response stays
+  // identical for unknown, disabled or archived accounts to prevent enumeration.
+  if (!user || user.status !== "active" || user.archivedAt) {
     return { requested: true };
   }
 
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + passwordResetTtlMinutes * 60 * 1000);
   const token = createOpaqueToken();
-  await database.insert(passwordResetTokens).values({
-    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-    tokenHash: hashToken(token),
-    userId: user.id,
+
+  await database.transaction(async (tx) => {
+    const d = tx as unknown as typeof db;
+    // A new request invalidates any previous unused link.
+    await d.update(passwordResetTokens).set({ usedAt: now }).where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.usedAt)));
+    await d.insert(passwordResetTokens).values({ expiresAt, tokenHash: hashToken(token), userId: user.id });
+    await createAuditLog(d, {
+      action: "auth.password_reset_requested",
+      actorUserId: user.id,
+      resourceId: user.id,
+      resourceType: "user",
+    });
   });
+
   // The reset credential must only be delivered by a configured private delivery channel.
   // In particular it must never be exposed through application/access logs.
+  // Delivery is detached so response timing does not reveal whether the account exists.
+  void sendPlatformPasswordResetEmail(env, {
+    expiresInMinutes: passwordResetTtlMinutes,
+    resetUrl: passwordResetUrl(env, input.sourceApp ?? "workspace", token),
+    toEmail: user.email,
+    userName: user.name,
+  }).catch((error: unknown) => {
+    console.error("[auth] password reset email delivery failed", { error: error instanceof Error ? error.message : String(error) });
+  });
+
   return { requested: true };
 }
 
@@ -158,9 +191,40 @@ export async function resetPassword(database: typeof db, input: { token: string;
     throw forbidden("invalid_reset_token");
   }
 
-  await database.update(users).set({ passwordHash: await hashPassword(input.password), updatedAt: new Date() }).where(eq(users.id, resetToken.userId));
-  await database.update(passwordResetTokens).set({ usedAt: new Date() }).where(eq(passwordResetTokens.id, resetToken.id));
-  await database.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.userId, resetToken.userId));
+  const [user] = await database.select().from(users).where(eq(users.id, resetToken.userId)).limit(1);
+  if (!user || user.status !== "active" || user.archivedAt) {
+    throw forbidden("invalid_reset_token");
+  }
+
+  const passwordHash = await hashPassword(input.password);
+
+  await database.transaction(async (tx) => {
+    const d = tx as unknown as typeof db;
+    const now = new Date();
+    const consumed = await d
+      .update(passwordResetTokens)
+      .set({ usedAt: now })
+      .where(and(eq(passwordResetTokens.id, resetToken.id), isNull(passwordResetTokens.usedAt)))
+      .returning({ id: passwordResetTokens.id });
+    if (!consumed.length) throw forbidden("invalid_reset_token");
+
+    await d.update(users).set({ passwordHash, updatedAt: now }).where(eq(users.id, user.id));
+    await d.update(passwordResetTokens).set({ usedAt: now }).where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.usedAt)));
+    await d.update(sessions).set({ revokedAt: now }).where(and(eq(sessions.userId, user.id), isNull(sessions.revokedAt)));
+    await createAuditLog(d, {
+      action: "auth.password_reset",
+      actorUserId: user.id,
+      resourceId: user.id,
+      resourceType: "user",
+    });
+  });
+}
+
+function passwordResetUrl(env: ApiEnv, sourceApp: PasswordResetSourceApp, token: string): string {
+  const configured = sourceApp === "crm" ? env.crmPublicUrl : sourceApp === "erp" ? env.erpPublicUrl : env.workspacePublicUrl;
+  const url = new URL(configured?.trim() || platformAppUrl(env));
+  url.searchParams.set("reset", token);
+  return url.href;
 }
 
 export async function acceptInvitation(database: typeof db, token: string, input: { name?: string; password?: string }, sessionTtlDays: number) {

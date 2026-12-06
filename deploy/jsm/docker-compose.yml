@@ -18,7 +18,7 @@ services:
       - scalyns_internal
 
   scalyns_api:
-    image: matheushygino/scalyns-api:v1.16.0-rc.4
+    image: matheushygino/scalyns-api:v1.17.0-rc.6
     container_name: scalyns_api_jsm
     restart: unless-stopped
     depends_on:
@@ -53,6 +53,22 @@ services:
       META_APP_ID: ""
       META_APP_SECRET: ""
       META_REDIRECT_URI: ""
+      META_SOCIAL_APP_ID: ${META_SOCIAL_APP_ID:-}
+      META_SOCIAL_APP_SECRET: ${META_SOCIAL_APP_SECRET:-}
+      META_SOCIAL_REDIRECT_URI: ${META_SOCIAL_REDIRECT_URI:-https://crm.jsmcleaningsolutions.com/api/social/oauth/meta/callback}
+      META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-}
+      SOCIAL_ENABLED: ${SOCIAL_ENABLED:-true}
+      SOCIAL_META_ENABLED: ${SOCIAL_META_ENABLED:-true}
+      SOCIAL_MEDIA_STORAGE: ${SOCIAL_MEDIA_STORAGE:-local}
+      SOCIAL_MEDIA_DIR: /app/uploads/social-media
+      SOCIAL_MEDIA_SIGNING_SECRET: ${SOCIAL_MEDIA_SIGNING_SECRET:-}
+      SOCIAL_MEDIA_PUBLIC_BASE_URL: ${SOCIAL_MEDIA_PUBLIC_BASE_URL:-}
+      SOCIAL_MEDIA_S3_ENDPOINT: ${SOCIAL_MEDIA_S3_ENDPOINT:-}
+      SOCIAL_MEDIA_S3_REGION: ${SOCIAL_MEDIA_S3_REGION:-}
+      SOCIAL_MEDIA_S3_BUCKET: ${SOCIAL_MEDIA_S3_BUCKET:-}
+      SOCIAL_MEDIA_S3_ACCESS_KEY_ID: ${SOCIAL_MEDIA_S3_ACCESS_KEY_ID:-}
+      SOCIAL_MEDIA_S3_SECRET_ACCESS_KEY: ${SOCIAL_MEDIA_S3_SECRET_ACCESS_KEY:-}
+      SOCIAL_MEDIA_S3_FORCE_PATH_STYLE: ${SOCIAL_MEDIA_S3_FORCE_PATH_STYLE:-true}
       PRIVATE_FILE_DIR: /app/uploads/crm-private
       GOOGLE_CALENDAR_CLIENT_ID: ${GOOGLE_CALENDAR_CLIENT_ID:-}
       GOOGLE_CALENDAR_CLIENT_SECRET: ${GOOGLE_CALENDAR_CLIENT_SECRET:-}
@@ -83,6 +99,7 @@ services:
     volumes:
       - scalyns_email_assets_jsm:/app/uploads/email-assets
       - scalyns_crm_files_jsm:/app/uploads/crm-private
+      - scalyns_social_media_jsm:/app/uploads/social-media
     networks:
       - edge
       - scalyns_internal
@@ -111,7 +128,7 @@ services:
       - "traefik.http.routers.scalyns-api-jsm-command.service=scalyns-api-jsm"
 
   scalyns_worker:
-    image: matheushygino/scalyns-api:v1.16.0-rc.4
+    image: matheushygino/scalyns-api:v1.17.0-rc.6
     container_name: scalyns_worker_jsm
     restart: unless-stopped
     depends_on:
@@ -125,11 +142,17 @@ services:
       WORKER_REQUEST_TIMEOUT_MS: ${WORKER_REQUEST_TIMEOUT_MS:-600000}
       INTEGRATION_POLL_INTERVAL_MS: ${INTEGRATION_POLL_INTERVAL_MS:-15000}
     command: pnpm --filter @scalyns/worker start
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/scalyns-worker-heartbeat && [ $$(( $$(date +%s) - $$(stat -c %Y /tmp/scalyns-worker-heartbeat) )) -lt 180 ]"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     networks:
       - scalyns_internal
 
   scalyns_crm_web:
-    image: matheushygino/scalyns-crm-web:v1.16.0-rc.4
+    image: matheushygino/scalyns-crm-web:v1.16.0-rc.9
     container_name: scalyns_crm_web_jsm
     restart: unless-stopped
     depends_on:
@@ -150,6 +173,7 @@ volumes:
   scalyns_postgres_jsm_data:
   scalyns_crm_files_jsm:
   scalyns_email_assets_jsm:
+  scalyns_social_media_jsm:
 
 networks:
   edge:

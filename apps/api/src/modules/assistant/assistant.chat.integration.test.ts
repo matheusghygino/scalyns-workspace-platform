@@ -7,8 +7,9 @@ import { assistantFixture } from "./assistant.test-support.js";
 test("assistant chat: bounded SSE, tool loop, budget, replay and history revalidation", { skip: !testDatabaseUrl, timeout: 120_000 }, async (suite) => {
   const f = await assistantFixture({ assistantEnabled: true });
   const originalFetch = globalThis.fetch;
-  let providerRequests = 0;
-  const providerBodies: string[] = [];
+    let providerRequests = 0;
+    let failNextProviderCall = false;
+    const providerBodies: string[] = [];
   const { eq } = await import("drizzle-orm");
   const { encryptSecret } = await import("../../shared/crypto/secrets.js");
   const { aiUsageDay } = await import("../ai/ai.budget.js");
@@ -29,6 +30,7 @@ test("assistant chat: bounded SSE, tool loop, budget, replay and history revalid
       providerBodies.push(String(init?.body ?? ""));
       const headers = new Headers(init?.headers);
       assert.equal(headers.get("authorization"), "Bearer synthetic-groq-chat-key");
+      if (failNextProviderCall) { failNextProviderCall = false; return Response.json({ error: "synthetic_provider_failure" }, { status: 500 }); }
       const first = providerRequests === 1;
       const frames = first ? [
         { choices: [{ delta: { tool_calls: [{ index: 0, id: "call_synthetic", function: { name: "crm_get_contact", arguments: JSON.stringify({ id: contact.id }) } }] } }] },
@@ -81,6 +83,23 @@ test("assistant chat: bounded SSE, tool loop, budget, replay and history revalid
       assert.ok(replay.text.includes("\"type\":\"done\""), replay.text); assert.equal(providerRequests, before);
       const changed = await sse(`/assistant/conversations/${conversationId}/messages`, { text: "Different text", connectionId: connection.id, model: "openai/gpt-oss-20b", requestId });
       assert.ok(changed.text.includes("assistant_request_already_used")); assert.equal(providerRequests, before);
+    });
+    await suite.test("a failed turn retries with the same request id and removes the orphan user message", async () => {
+      const retryRequestId = randomUUID();
+      failNextProviderCall = true;
+      const failed = await sse(`/assistant/conversations/${conversationId}/messages`, { text: "Retry this turn", connectionId: connection.id, model: "openai/gpt-oss-20b", requestId: retryRequestId });
+      assert.equal(failed.status, 200);
+      const [turn] = await db.select().from(s.assistantTurns).where(eq(s.assistantTurns.id, retryRequestId));
+      assert.equal(turn?.state, "failed");
+      assert.ok(turn?.userMessageId);
+      const retried = await sse(`/assistant/conversations/${conversationId}/messages`, { text: "Retry this turn", connectionId: connection.id, model: "openai/gpt-oss-20b", requestId: retryRequestId });
+      assert.ok(retried.text.includes("\"type\":\"done\""), retried.text);
+      const [completed] = await db.select().from(s.assistantTurns).where(eq(s.assistantTurns.id, retryRequestId));
+      assert.equal(completed?.state, "completed");
+      assert.equal(completed?.attempt, 2);
+      const history = await f.request(owner, `/assistant/conversations/${conversationId}`);
+      const payload = await history.json() as { messages: Array<{ role: string; text: string }> };
+      assert.equal(payload.messages.filter((message) => message.role === "user" && message.text === "Retry this turn").length, 1);
     });
     await suite.test("the daily budget rejects new turns after the configured limit", async () => {
       await db.update(s.connectorConfigs).set({ config: { ...config, aiBudget: { dailyTokenLimit: 10_000, dailyRequestLimit: 1 } } }).where(eq(s.connectorConfigs.id, connection.id));

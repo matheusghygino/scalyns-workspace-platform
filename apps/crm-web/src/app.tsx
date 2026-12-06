@@ -31,6 +31,10 @@ const PipelinePage = lazy(() => import("./pages/pipeline-page").then((module) =>
 const AcquisitionPage = lazy(() => import("./pages/acquisition-page").then((module) => ({ default: module.AcquisitionPage })));
 const SettingsPage = lazy(() => import("./pages/settings-page").then((module) => ({ default: module.SettingsPage })));
 const SmsMarketingPage = lazy(() => import("./pages/sms-marketing").then((module) => ({ default: module.SmsMarketingPage })));
+const SocialOverviewPage = lazy(() => import("./pages/social").then((module) => ({ default: module.SocialOverviewPage })));
+const SocialPostsPage = lazy(() => import("./pages/social").then((module) => ({ default: module.SocialPostsPage })));
+const SocialInboxPage = lazy(() => import("./pages/social").then((module) => ({ default: module.SocialInboxPage })));
+const SocialAccountsPage = lazy(() => import("./pages/social").then((module) => ({ default: module.SocialAccountsPage })));
 const ContactsPage = lazy(() => import("./pages/contacts-page").then((module) => ({ default: module.ContactsPage })));
 const WorkRequestsPage = lazy(() => import("./pages/work-requests-page").then((module) => ({ default: module.WorkRequestsPage })));
 const PreferencesPage = lazy(() => import("./pages/preferences-page").then((module) => ({ default: module.PreferencesPage })));
@@ -59,7 +63,7 @@ interface WorkspaceState {
 export function App() {
   useCrmLocale();
   const href = useSyncExternalStore(subscribeCrmNavigation, getCrmLocationSnapshot);
-  const { page, workspaceId: requestedWorkspaceId, invitation: invitationToken } = readCrmLocation(href);
+  const { page, workspaceId: requestedWorkspaceId, invitation: invitationToken, reset: resetToken } = readCrmLocation(href);
   const oauthConsent = new URL(href).searchParams.get("page") === "oauth-consent";
   const [state, setState] = useState<WorkspaceState>({ workspace: null, context: null, status: "loading" });
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -135,6 +139,10 @@ export function App() {
     await fetchJson("/auth/logout", { csrf: true, method: "POST" }).catch(() => null);
     setState({ workspace: null, context: null, status: "unauthenticated" });
     setStoredWorkspaceId("");
+  }
+
+  if (resetToken) {
+    return <ResetPasswordScreen token={resetToken} onDone={() => { const url = new URL(window.location.href); url.searchParams.delete("reset"); commitCrmLocation(url, true); loadWorkspaceContext(); }} />;
   }
 
   if (invitationToken) {
@@ -217,6 +225,18 @@ export function App() {
         {contextResolved && page === "sms-marketing" ? (
           <SmsMarketingPage demo={isDemo} permissions={permissions} workspaceId={workspaceId} />
         ) : null}
+        {contextResolved && !isDemo && page === "social" ? (
+          <SocialOverviewPage permissions={permissions} workspaceId={workspaceId} />
+        ) : null}
+        {contextResolved && !isDemo && page === "social-posts" ? (
+          <SocialPostsPage permissions={permissions} workspaceId={workspaceId} />
+        ) : null}
+        {contextResolved && !isDemo && page === "social-inbox" ? (
+          <SocialInboxPage permissions={permissions} workspaceId={workspaceId} />
+        ) : null}
+        {contextResolved && !isDemo && page === "social-accounts" ? (
+          <SocialAccountsPage permissions={permissions} workspaceId={workspaceId} />
+        ) : null}
         {contextResolved && page === "jobber" && !isDemo ? (
           <JobberReconciliationPage workspaceId={workspaceId} onOpenConnectors={() => navigate("connectors")} />
         ) : null}
@@ -292,9 +312,14 @@ function InvitationAcceptScreen(props: { onAccepted: () => void; token: string }
   return <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 text-text-primary"><section className="w-full max-w-md rounded-[28px] bg-surface-panel p-8 shadow-2xl"><div className="flex items-center gap-3"><img alt="Scalyns" className="h-11 w-11 rounded-xl object-contain" src="/logo_scalyns.png" /><div><div className="text-xs font-semibold uppercase tracking-[0.22em] text-text-muted">Scalyns</div><h1 className="text-2xl font-semibold tracking-tight">Accept invitation</h1></div></div><p className="mt-5 text-sm leading-6 text-text-muted">Create your user access to join this workspace.</p><form className="mt-6 space-y-4" onSubmit={submit}><label className="block text-sm"><span className="font-medium text-text-primary">Name</span><input autoComplete="name" className="mt-1 w-full rounded-xl border border-surface-border px-3 py-2 outline-none focus:border-slate-400" required value={name} onChange={(event) => setName(event.target.value)} /></label><label className="block text-sm"><span className="font-medium text-text-primary">Password</span><input autoComplete="new-password" className="mt-1 w-full rounded-xl border border-surface-border px-3 py-2 outline-none focus:border-slate-400" minLength={8} required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>{error ? <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div> : null}<button className="w-full rounded-xl bg-action px-4 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={loading} type="submit">{loading ? "Accepting..." : "Accept invitation"}</button></form></section></main>;
 }
 
-function LoginScreen(props: { error: string; onLogin: (input: { email: string; password: string }) => Promise<void> }) {  const [email, setEmail] = useState("");
+function LoginScreen(props: { error: string; onLogin: (input: { email: string; password: string }) => Promise<void> }) {
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [forgot, setForgot] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotNotice, setForgotNotice] = useState("");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -306,7 +331,91 @@ function LoginScreen(props: { error: string; onLogin: (input: { email: string; p
     }
   }
 
-  return <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 text-text-primary"><section className="w-full max-w-md rounded-[28px] bg-surface-panel p-8 shadow-2xl"><div className="flex items-center gap-3"><img alt="Scalyns" className="h-11 w-11 rounded-xl object-contain" src="/logo_scalyns.png" /><div><div className="text-xs font-semibold uppercase tracking-[0.22em] text-text-muted">Scalyns</div><h1 className="text-2xl font-semibold tracking-tight">CRM Login</h1></div></div><p className="mt-5 text-sm leading-6 text-text-muted">Sign in to access the JSM Cleaning Solutions CRM.</p><form className="mt-6 space-y-4" onSubmit={submit}><label className="block text-sm"><span className="font-medium text-text-primary">Email</span><input autoComplete="email" className="mt-1 w-full rounded-xl border border-surface-border px-3 py-2 outline-none focus:border-slate-400" required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label><label className="block text-sm"><span className="font-medium text-text-primary">Password</span><input autoComplete="current-password" className="mt-1 w-full rounded-xl border border-surface-border px-3 py-2 outline-none focus:border-slate-400" required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>{props.error ? <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{props.error}</div> : null}<button className="w-full rounded-xl bg-action px-4 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={loading} type="submit">{loading ? "Signing in..." : "Sign in"}</button></form></section></main>;
+  async function submitForgot(event: FormEvent) {
+    event.preventDefault();
+    if (forgotBusy) return;
+    setForgotBusy(true);
+    setForgotNotice("");
+    try {
+      const response = await fetchJson("/auth/forgot-password", { body: { email: forgotEmail, sourceApp: "crm" }, method: "POST" });
+      setForgotNotice(response.ok
+        ? "If an active account exists for this email, we sent a password reset link. Check your inbox and spam folder."
+        : "Could not send the reset email. Try again later.");
+    } catch {
+      setForgotNotice("Could not send the reset email. Try again later.");
+    } finally {
+      setForgotBusy(false);
+    }
+  }
+
+  return <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 text-text-primary">
+    <section className="w-full max-w-md rounded-[28px] bg-surface-panel p-8 shadow-2xl">
+      <div className="flex items-center gap-3"><img alt="Scalyns" className="h-11 w-11 rounded-xl object-contain" src="/logo_scalyns.png" /><div><div className="text-xs font-semibold uppercase tracking-[0.22em] text-text-muted">Scalyns</div><h1 className="text-2xl font-semibold tracking-tight">{forgot ? "Reset password" : "CRM Login"}</h1></div></div>
+      <p className="mt-5 text-sm leading-6 text-text-muted">{forgot ? "Enter the email of your active account. If it exists, we will send a link to choose a new password." : "Sign in to access the JSM Cleaning Solutions CRM."}</p>
+      {forgot ? <form className="mt-6 space-y-4" onSubmit={submitForgot}>
+        <label className="block text-sm"><span className="font-medium text-text-primary">Email</span><input autoComplete="email" className="mt-1 w-full rounded-xl border border-surface-border px-3 py-2 outline-none focus:border-slate-400" required type="email" value={forgotEmail} onChange={(event) => setForgotEmail(event.target.value)} /></label>
+        {forgotNotice ? <div className={`rounded-xl border px-3 py-2 text-sm ${forgotNotice.startsWith("If an active") ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-red-200 bg-red-50 text-red-700"}`}>{forgotNotice}</div> : null}
+        <button className="w-full rounded-xl bg-action px-4 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={forgotBusy} type="submit">{forgotBusy ? "Sending..." : "Send reset link"}</button>
+        <button className="w-full text-center text-xs font-medium text-text-muted underline underline-offset-4" disabled={forgotBusy} onClick={() => { setForgot(false); setForgotNotice(""); }} type="button">Back to sign in</button>
+      </form> : <form className="mt-6 space-y-4" onSubmit={submit}>
+        <label className="block text-sm"><span className="font-medium text-text-primary">Email</span><input autoComplete="email" className="mt-1 w-full rounded-xl border border-surface-border px-3 py-2 outline-none focus:border-slate-400" required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+        <label className="block text-sm"><span className="font-medium text-text-primary">Password</span><input autoComplete="current-password" className="mt-1 w-full rounded-xl border border-surface-border px-3 py-2 outline-none focus:border-slate-400" required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+        {props.error ? <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{props.error}</div> : null}
+        <button className="w-full rounded-xl bg-action px-4 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={loading} type="submit">{loading ? "Signing in..." : "Sign in"}</button>
+        <button className="w-full text-center text-xs font-medium text-text-muted underline underline-offset-4" onClick={() => setForgot(true)} type="button">Forgot password?</button>
+      </form>}
+    </section>
+  </main>;
+}
+
+function ResetPasswordScreen(props: { onDone: () => void; token: string }) {
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    if (password !== confirmation) { setError("The passwords do not match."); return; }
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetchJson("/auth/reset-password", { body: { password, token: props.token }, method: "POST" });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({})) as { error?: string; message?: string };
+        const code = payload.message ?? payload.error;
+        setError(code === "invalid_reset_token"
+          ? "This reset link is invalid, expired or already used. Request a new link."
+          : "Could not reset the password. Try again later.");
+        return;
+      }
+      setDone(true);
+    } catch {
+      setError("Could not reset the password. Try again later.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <main className="flex min-h-screen items-center justify-center bg-slate-950 px-6 text-text-primary">
+    <section className="w-full max-w-md rounded-[28px] bg-surface-panel p-8 shadow-2xl">
+      <div className="flex items-center gap-3"><img alt="Scalyns" className="h-11 w-11 rounded-xl object-contain" src="/logo_scalyns.png" /><div><div className="text-xs font-semibold uppercase tracking-[0.22em] text-text-muted">Scalyns</div><h1 className="text-2xl font-semibold tracking-tight">{done ? "Password reset" : "Choose a new password"}</h1></div></div>
+      {done ? <>
+        <p className="mt-5 text-sm leading-6 text-text-muted">Your password has been reset. Sign in with the new password.</p>
+        <button className="mt-6 w-full rounded-xl bg-action px-4 py-3 text-sm font-semibold text-white" onClick={props.onDone} type="button">Back to sign in</button>
+      </> : <>
+        <p className="mt-5 text-sm leading-6 text-text-muted">Enter a new password for your account. For security, all active sessions will be signed out.</p>
+        <form className="mt-6 space-y-4" onSubmit={submit}>
+          <label className="block text-sm"><span className="font-medium text-text-primary">New password</span><input autoComplete="new-password" className="mt-1 w-full rounded-xl border border-surface-border px-3 py-2 outline-none focus:border-slate-400" minLength={8} required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          <label className="block text-sm"><span className="font-medium text-text-primary">Confirm new password</span><input autoComplete="new-password" className="mt-1 w-full rounded-xl border border-surface-border px-3 py-2 outline-none focus:border-slate-400" minLength={8} required type="password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></label>
+          {error ? <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div> : null}
+          <button className="w-full rounded-xl bg-action px-4 py-3 text-sm font-semibold text-white disabled:opacity-60" disabled={busy} type="submit">{busy ? "Resetting..." : "Reset password"}</button>
+        </form>
+      </>}
+    </section>
+  </main>;
 }
 
 function CenteredState(props: {

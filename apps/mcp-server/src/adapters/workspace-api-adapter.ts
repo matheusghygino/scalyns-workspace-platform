@@ -3,7 +3,7 @@ import type { ScalynsMcpConfig } from "../config/mcp-config.js";
 import type { McpAuthInfo, McpExecutionContext } from "../context/mcp-context.js";
 import { exchangeAccessToken } from "../auth/token-exchange.js";
 import { combineSignals, boundedJson } from "../security/http.js";
-import { RemoteApiError, remoteErrorFromStatus } from "../security/remote-errors.js";
+import { RemoteApiError, remoteErrorFromResponse } from "../security/remote-errors.js";
 import type { FetchLike } from "../auth/introspection.js";
 
 export interface WorkspaceApiAdapter {
@@ -38,7 +38,7 @@ export class HttpWorkspaceApiAdapter implements WorkspaceApiAdapter {
         if (isCancellation(error)) throw new RemoteApiError(408, "request_timeout");
         throw new RemoteApiError(503, kind === "command" ? "write_unavailable" : "query_unavailable");
       }
-      if (!response.ok) throw remoteErrorFromStatus(response.status, kind);
+      if (!response.ok) throw await remoteErrorFromResponse(response, kind);
       try {
         return assistantResultSchema.parse(await boundedJson(response));
       } catch {

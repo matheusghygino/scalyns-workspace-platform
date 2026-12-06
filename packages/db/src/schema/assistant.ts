@@ -44,7 +44,7 @@ export const assistantUsage = pgTable("assistant_usage", {
   state: text("state").default("reserved").notNull(), reservedTokens: integer("reserved_tokens").notNull(), totalTokens: integer("total_tokens"), createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => ({ budget: index("assistant_usage_budget_idx").on(t.connectionId, t.day) }));
 export const assistantTurns = pgTable("assistant_turns", {
-  id: uuid("id").primaryKey(), conversationId: uuid("conversation_id").notNull().references(() => assistantConversations.id, { onDelete: "cascade" }), userId: uuid("user_id").notNull(), workspaceId: uuid("workspace_id").notNull(), inputHash: text("input_hash").notNull(), state: text("state").default("running").notNull(), messageId: uuid("message_id"), createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  id: uuid("id").primaryKey(), conversationId: uuid("conversation_id").notNull().references(() => assistantConversations.id, { onDelete: "cascade" }), userId: uuid("user_id").notNull(), workspaceId: uuid("workspace_id").notNull(), inputHash: text("input_hash").notNull(), state: text("state").default("running").notNull(), attempt: integer("attempt").default(1).notNull(), userMessageId: uuid("user_message_id").references(() => assistantMessages.id, { onDelete: "set null" }), messageId: uuid("message_id"), errorCode: text("error_code"), createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(), updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 export const assistantActions = pgTable("assistant_actions", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -62,7 +62,7 @@ export const assistantActions = pgTable("assistant_actions", {
   input: jsonb("input").$type<Record<string, unknown>>().notNull(),
   status: text("status").default("pending").notNull(),
   version: integer("version").default(1).notNull(),
-  result: jsonb("result").$type<{ message: string; resourceId?: string; resourceType?: string } | null>(),
+  result: jsonb("result").$type<{ message: string; resourceId?: string; resourceType?: string; results?: Array<Record<string, unknown>> } | null>(),
   resourceId: text("resource_id"),
   resourceType: text("resource_type"),
   errorCode: text("error_code"),

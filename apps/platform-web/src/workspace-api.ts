@@ -27,6 +27,7 @@ export async function workspaceRequest<T>(path: string, options: Parameters<type
     const messages: Record<string, WorkspaceMessage> = {
       invalid_credentials: "invalid_credentials", owner_registration_disabled: "registration_disabled",
       email_already_registered: "email_registered", invalid_invitation: "invalid_invitation",
+      invalid_reset_token: "invalid_reset_token",
       new_invited_user_requires_name_and_password: "validation_error", validation_error: "validation_error",
       workspace_access_denied: "workspace_unavailable", workspace_not_found: "workspace_unavailable",
     };

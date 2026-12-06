@@ -1,13 +1,13 @@
 # MCP gateway architecture
 
-**Status:** Gateway `v0.2.0` supports a direct executor mode alongside the proxy compatibility mode. The public ChatGPT connector is deployed privately.
+**Status:** The gateway supports a direct executor mode alongside the proxy compatibility mode. It serves multiple pre-registered OAuth clients; the public ChatGPT connector is deployed privately and n8n uses the same endpoint with a pre-registered confidential client.
 
-The gateway is the public entry point and MCP executor for the Scalyns ChatGPT app. It keeps tenant OAuth and API/data boundaries isolated without requiring a tenant MCP server or subdomain.
+The gateway is the public entry point and MCP executor for Scalyns MCP hosts. It keeps tenant OAuth and API/data boundaries isolated without requiring a tenant MCP server or subdomain.
 
 ## Target flow
 
 ```text
-ChatGPT
+ChatGPT or n8n (HTTP Streamable)
   -> https://mcp.scalyns.cloud/mcp
   -> gateway access token
   -> connection lookup
@@ -19,15 +19,15 @@ Browser
   -> workspace code
   -> tenant login/consent
   -> gateway callback
-  -> ChatGPT callback
+  -> ChatGPT or n8n callback
 ```
 
 ## Responsibilities
 
 | Layer | Responsibility |
 |---|---|
-| Public ChatGPT app | Install, authorize and call tools |
-| Gateway | Public OAuth broker, tenant selection, connection store and MCP executor |
+| MCP host (ChatGPT, n8n) | Authorize and call tools |
+| Gateway | Public OAuth broker for pre-registered clients, tenant selection, connection store and MCP executor |
 | Tenant registry | Map a workspace code to the tenant issuer/API and encrypted gateway/executor clients |
 | Direct executor | Existing MCP v0.3 transport, tool registry and tenant token exchange, running in the gateway |
 | Tenant API | RBAC, workspace, resource visibility, audit and data |
@@ -38,11 +38,14 @@ Browser
 - `apps/mcp-gateway`: public gateway service.
 - `mcp.scalyns.cloud/mcp`: public MCP proxy.
 - `auth.scalyns.cloud/oauth`: public OAuth broker issuer.
-- Central OAuth client: pre-registered in the gateway configuration.
+- Central OAuth clients: pre-registered in the gateway configuration.
+  - ChatGPT: public client (`token_endpoint_auth_method: none`).
+  - n8n: confidential client (`client_secret_basic` or `client_secret_post`).
+  - Additional clients may be added in `GATEWAY_CLIENTS_JSON`.
 - No DCR and no CIMD in this phase.
-- OAuth: Authorization Code + PKCE S256, public client (`token_endpoint_auth_method: none`), opaque access/refresh tokens.
+- OAuth: Authorization Code + PKCE S256, opaque access/refresh tokens.
 - Tenant OAuth: gateway uses a confidential client with PKCE at the tenant API.
-- Tenant connection: access and refresh tokens are encrypted with the gateway storage key.
+- Tenant connection: access and refresh tokens are encrypted with the gateway storage key. The connection is bound to the client that created it, including refresh-token use.
 - Direct mode: validates the central token, resolves the connection, refreshes the tenant token, then runs the MCP handler locally with the tenant API issuer and executor credential.
 - Proxy mode remains available only for compatibility during migration.
 - Tenant isolation: the tenant is resolved from the connection, never from a tool argument, header or model output.
@@ -57,7 +60,7 @@ gateway_tenants
    encrypted executor_client_secret, allowed_scopes, status
 
 gateway_connections
-  tenant_id, scopes, encrypted tenant access/refresh tokens, expiry, revocation
+  tenant_id, client_id, scopes, encrypted tenant access/refresh tokens, expiry, revocation
 
 gateway_oauth_requests
   central OAuth request, PKCE challenge, tenant selection, one-time gateway code
@@ -80,9 +83,11 @@ The gateway control-plane database is separate from customer databases. It conta
 - The gateway cannot access tenant databases.
 - `workspace_id` is not accepted from the model as a routing decision.
 
-## Read-only first release
+## Scope policy
 
-The initial app policy is Workspace + CRM read-only:
+The default gateway policy is Workspace + CRM read-only. The full catalog can be
+enabled per deployment by listing every desired scope in `GATEWAY_ALLOWED_SCOPES`
+and in the tenant `allowed_scopes`:
 
 ```text
 workspace.memberships.read
@@ -90,9 +95,35 @@ crm.contacts.read
 crm.leads.read
 crm.pipelines.read
 crm.activities.read
+crm.communications.read
+crm.leads.write
+crm.activities.write
+crm.automations.write
+crm.actions.write
+crm.reconciliation.read
+crm.reconciliation.write
+crm.marketing.read
+crm.marketing.manage
+crm.marketing.send
+erp.customers.read
+erp.vendors.read
+erp.items.read
+erp.inventory.read
+erp.quotes.read
+erp.orders.read
+erp.invoices.read
+erp.expenses.read
+erp.financial.read
+erp.quotes.write
+erp.orders.write
+erp.invoices.write
+erp.expenses.write
 ```
 
-The gateway applies this allowlist when creating the per-tenant local handler, so ERP and write tools are not advertised. The public discovery advertises the same scopes.
+The gateway applies the intersection of the connection scopes and the tenant
+allowlist when creating the per-tenant local handler. The public discovery
+advertises `GATEWAY_ALLOWED_SCOPES`; write scopes are still bound by the tenant
+role and resource permissions at consent and execution time.
 
 ## Known limitations
 
@@ -101,12 +132,14 @@ The gateway applies this allowlist when creating the per-tenant local handler, s
 - The gateway is a new critical service; availability and security reviews are required.
 - Direct tenants need a separately configured, token-exchange-only executor client at their API.
 - There is no central self-service admin UI yet; tenant onboarding uses environment + CLI.
-- DCR/CIMD remain unimplemented.
+- DCR/CIMD remain unimplemented. n8n must keep automatic client registration off.
+- Each MCP host connection is bound to one tenant and one workspace selected at consent.
 
 ## Related documents
 
 - [Tenant onboarding](gateway-tenant-onboarding.md)
 - [Public app](gateway-public-app.md)
+- [n8n connector](n8n-connector.md)
 - [Testing](gateway-testing.md)
 - [Deployment](../../deploy/gateway/README.md)
 - [Existing MCP architecture](architecture.md)

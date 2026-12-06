@@ -19,6 +19,11 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     chatgptClientId: "scalyns-chatgpt-private",
     chatgptClientName: "ChatGPT",
     chatgptRedirectUris: ["https://chatgpt.com/connector_platform_oauth_redirect"],
+    clients: [
+      { clientId: "scalyns-chatgpt-private", clientName: "ChatGPT", redirectUris: ["https://chatgpt.com/connector_platform_oauth_redirect"], tokenEndpointAuthMethod: "none" },
+      { clientId: "n8n-workflows", clientName: "n8n Workflows", redirectUris: ["https://n8n.scalyns.com/rest/oauth2-credential/callback"], tokenEndpointAuthMethod: "client_secret_basic", clientSecret: "synthetic-n8n-client-secret-32-characters" },
+      { clientId: "n8n-body", clientName: "n8n Body", redirectUris: ["https://n8n.scalyns.com/rest/oauth2-credential/callback"], tokenEndpointAuthMethod: "client_secret_post", clientSecret: "synthetic-n8n-body-secret-32-characters" },
+    ],
     allowedScopes: readScopes,
     tenants: [],
     accessTokenTtlSeconds: 900,
@@ -39,11 +44,15 @@ async function fixture() {
   let upstreamAuthorization = "";
   let upstreamHeaders = new Headers();
   let tenantTokenCalls = 0;
+  let tenantTokenFailure: { status: number; body?: unknown; retryAfter?: string } | undefined;
+  let tenantTokenDelayMs = 0;
   const errors: Array<{ message: string; fields?: Record<string, unknown> }> = [];
   const fetchImpl = (async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === "http://127.0.0.1:5001/oauth/token" || url === "http://127.0.0.1:5002/oauth/token") {
       tenantTokenCalls += 1;
+      if (tenantTokenDelayMs) await new Promise((resolve) => setTimeout(resolve, tenantTokenDelayMs));
+      if (tenantTokenFailure) return Response.json(tenantTokenFailure.body ?? { error: "temporarily_unavailable" }, { status: tenantTokenFailure.status, headers: tenantTokenFailure.retryAfter ? { "retry-after": tenantTokenFailure.retryAfter } : undefined });
       return Response.json({ access_token: "tenant-access-token-with-enough-length", refresh_token: "tenant-refresh-token-with-enough-length", expires_in: 3600, scope: "workspace.memberships.read crm.contacts.read" });
     }
     if (url === "http://127.0.0.1:5001/oauth/introspect" || url === "http://127.0.0.1:5002/oauth/introspect") {
@@ -58,12 +67,26 @@ async function fixture() {
     return new Response("unexpected", { status: 500 });
   }) as typeof fetch;
   const handler = createGatewayHandler(config(), store, { fetch: fetchImpl, logger: { info: () => undefined, error: (message, fields) => errors.push({ message, fields }) } });
-  return { store, handler, upstream: () => ({ url: upstreamUrl, authorization: upstreamAuthorization, headers: upstreamHeaders }), tokenCalls: () => tenantTokenCalls, errors };
+  return {
+    store,
+    handler,
+    upstream: () => ({ url: upstreamUrl, authorization: upstreamAuthorization, headers: upstreamHeaders }),
+    tokenCalls: () => tenantTokenCalls,
+    errors,
+    failTenantToken: (failure: typeof tenantTokenFailure) => { tenantTokenFailure = failure; },
+    delayTenantToken: (ms: number) => { tenantTokenDelayMs = ms; },
+  };
 }
 
-async function authorizationCode(handler: ReturnType<typeof createGatewayHandler>, tenant = "jsm", verifier = "synthetic-pkce-verifier-with-43-characters-abc") {
+const chatgptClient = { clientId: "scalyns-chatgpt-private", redirectUri: "https://chatgpt.com/connector_platform_oauth_redirect" };
+const n8nClient = { clientId: "n8n-workflows", redirectUri: "https://n8n.scalyns.com/rest/oauth2-credential/callback" };
+const n8nSecret = "synthetic-n8n-client-secret-32-characters";
+const n8nBodyClient = { clientId: "n8n-body", redirectUri: "https://n8n.scalyns.com/rest/oauth2-credential/callback" };
+const n8nBodySecret = "synthetic-n8n-body-secret-32-characters";
+
+async function authorizationCode(handler: ReturnType<typeof createGatewayHandler>, tenant = "jsm", verifier = "synthetic-pkce-verifier-with-43-characters-abc", client = chatgptClient) {
   const challenge = pkceChallenge(verifier);
-  const authorize = await handler.fetch(new Request(`http://127.0.0.1:4020/oauth/authorize?${new URLSearchParams({ client_id: "scalyns-chatgpt-private", redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect", response_type: "code", resource: "http://127.0.0.1:4020/mcp", scope: "workspace.memberships.read crm.contacts.read", state: "synthetic-state", code_challenge_method: "S256", code_challenge: challenge })}`));
+  const authorize = await handler.fetch(new Request(`http://127.0.0.1:4020/oauth/authorize?${new URLSearchParams({ client_id: client.clientId, redirect_uri: client.redirectUri, response_type: "code", resource: "http://127.0.0.1:4020/mcp", scope: "workspace.memberships.read crm.contacts.read", state: "synthetic-state", code_challenge_method: "S256", code_challenge: challenge })}`));
   assert.equal(authorize.status, 200);
   const page = await authorize.text();
   const requestId = /name="request" value="([^"]+)"/.exec(page)?.[1];
@@ -79,7 +102,7 @@ async function authorizationCode(handler: ReturnType<typeof createGatewayHandler
   const callbackLocation = new URL(callback.headers.get("location")!);
   const code = callbackLocation.searchParams.get("code");
   assert.ok(code);
-  return { code, verifier };
+  return { code, verifier, client };
 }
 
 async function completeAuthorization(handler: ReturnType<typeof createGatewayHandler>, tenant = "jsm", verifier = "synthetic-pkce-verifier-with-43-characters-abc") {
@@ -87,6 +110,18 @@ async function completeAuthorization(handler: ReturnType<typeof createGatewayHan
   const token = await handler.fetch(new Request("http://127.0.0.1:4020/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", client_id: "scalyns-chatgpt-private", code, redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect", code_verifier: verifier, resource: "http://127.0.0.1:4020/mcp" }) }));
   assert.equal(token.status, 200, await token.clone().text());
   return await token.json() as { access_token: string; refresh_token: string };
+}
+
+async function n8nAuthorizationCode(handler: ReturnType<typeof createGatewayHandler>, tenant = "jsm", verifier = "synthetic-pkce-verifier-with-43-characters-abc") {
+  return await authorizationCode(handler, tenant, verifier, n8nClient);
+}
+
+async function n8nToken(handler: ReturnType<typeof createGatewayHandler>, code: string, verifier: string, client = n8nClient, secret = n8nSecret, mode: "basic" | "body" = "basic") {
+  const body = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: client.redirectUri, code_verifier: verifier, resource: "http://127.0.0.1:4020/mcp" });
+  const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded" };
+  if (mode === "basic") headers.authorization = `Basic ${Buffer.from(`${client.clientId}:${secret}`).toString("base64")}`;
+  else { body.set("client_id", client.clientId); body.set("client_secret", secret); }
+  return await handler.fetch(new Request("http://127.0.0.1:4020/oauth/token", { method: "POST", headers, body }));
 }
 
 test("gateway publishes protected-resource and authorization metadata", async () => {
@@ -104,7 +139,7 @@ test("gateway publishes protected-resource and authorization metadata", async ()
   assert.equal(metadata.authorization_endpoint, "http://127.0.0.1:4020/oauth/authorize");
   assert.equal(metadata.token_endpoint, "http://127.0.0.1:4020/oauth/token");
   assert.deepEqual(metadata.code_challenge_methods_supported, ["S256"]);
-  assert.deepEqual(metadata.token_endpoint_auth_methods_supported, ["none"]);
+  assert.deepEqual(metadata.token_endpoint_auth_methods_supported, ["none", "client_secret_basic", "client_secret_post"]);
   assert.equal((await f.handler.fetch(new Request("http://127.0.0.1:4020/health"))).status, 200);
   assert.equal((await f.handler.fetch(new Request("http://127.0.0.1:4020/ready"))).status, 200);
 });
@@ -123,6 +158,15 @@ test("gateway Node server serves health and MCP metadata", async () => {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     await close();
   }
+});
+
+test("gateway keeps a path-prefixed issuer form on the advertised authorization endpoint", async () => {
+  const store = new MemoryGatewayStore();
+  const handler = createGatewayHandler(config({ issuer: "http://127.0.0.1:4020/prefix/oauth" }), store, { fetch: async () => Response.json({}) });
+  const challenge = pkceChallenge("synthetic-pkce-verifier-with-43-characters-abc");
+  const response = await handler.fetch(new Request(`http://127.0.0.1:4020/prefix/oauth/authorize?${new URLSearchParams({ client_id: "scalyns-chatgpt-private", redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect", response_type: "code", resource: "http://127.0.0.1:4020/mcp", scope: "workspace.memberships.read", state: "synthetic-state", code_challenge_method: "S256", code_challenge: challenge })}`));
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /action="\/prefix\/oauth\/authorize"/);
 });
 
 test("gateway completes tenant consent and proxies MCP with the tenant token", async () => {
@@ -146,6 +190,46 @@ test("gateway completes tenant consent and proxies MCP with the tenant token", a
   assert.equal(f.upstream().headers.get("mcp-protocol-version"), "2026-07-28");
   assert.equal(f.upstream().headers.get("mcp-method"), "tools/list");
   assert.equal(f.upstream().headers.get("mcp-name"), "Scalyns");
+});
+
+test("gateway authorizes and refreshes a confidential n8n client with HTTP Basic", async () => {
+  const f = await fixture();
+  const { code, verifier } = await n8nAuthorizationCode(f.handler);
+  const token = await n8nToken(f.handler, code, verifier);
+  assert.equal(token.status, 200, await token.clone().text());
+  const tokens = await token.json() as { access_token: string; refresh_token: string };
+  const access = await f.store.getTokenByHash(hashToken(tokens.access_token));
+  assert.ok(access);
+  assert.equal((await f.store.getConnection(access.connectionId))?.clientId, "n8n-workflows");
+  const mcp = await f.handler.fetch(new Request("http://127.0.0.1:4020/mcp", { method: "POST", headers: { authorization: `Bearer ${tokens.access_token}` }, body: "{}" }));
+  assert.equal(mcp.status, 200);
+  const wrongClient = await f.handler.fetch(new Request("http://127.0.0.1:4020/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", client_id: "scalyns-chatgpt-private", refresh_token: tokens.refresh_token, resource: "http://127.0.0.1:4020/mcp" }) }));
+  assert.equal(wrongClient.status, 400);
+  const refresh = await f.handler.fetch(new Request("http://127.0.0.1:4020/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", authorization: `Basic ${Buffer.from(`${n8nClient.clientId}:${n8nSecret}`).toString("base64")}` }, body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: tokens.refresh_token, resource: "http://127.0.0.1:4020/mcp" }) }));
+  assert.equal(refresh.status, 200, await refresh.clone().text());
+});
+
+test("gateway supports n8n body client credentials and rejects a mismatched auth method", async () => {
+  const f = await fixture();
+  const basicWithBody = await n8nAuthorizationCode(f.handler);
+  const rejected = await n8nToken(f.handler, basicWithBody.code, basicWithBody.verifier, n8nClient, n8nSecret, "body");
+  assert.equal(rejected.status, 401);
+  assert.equal((await rejected.json() as { error: string }).error, "invalid_client");
+  const bodyClient = await authorizationCode(f.handler, "jsm", "synthetic-pkce-verifier-with-43-characters-abc", n8nBodyClient);
+  const wrongSecret = await n8nToken(f.handler, bodyClient.code, bodyClient.verifier, n8nBodyClient, "wrong-secret", "body");
+  assert.equal(wrongSecret.status, 401);
+  const bodyClientAgain = await authorizationCode(f.handler, "jsm", "synthetic-pkce-verifier-with-43-characters-abc", n8nBodyClient);
+  const accepted = await n8nToken(f.handler, bodyClientAgain.code, bodyClientAgain.verifier, n8nBodyClient, n8nBodySecret, "body");
+  assert.equal(accepted.status, 200, await accepted.clone().text());
+});
+
+test("gateway renders the requesting client name and rejects unregistered n8n redirects", async () => {
+  const f = await fixture();
+  const authorize = await f.handler.fetch(new Request(`http://127.0.0.1:4020/oauth/authorize?${new URLSearchParams({ client_id: n8nClient.clientId, redirect_uri: n8nClient.redirectUri, response_type: "code", resource: "http://127.0.0.1:4020/mcp", scope: "workspace.memberships.read", code_challenge_method: "S256", code_challenge: pkceChallenge("synthetic-pkce-verifier-with-43-characters-abc") })}`));
+  assert.equal(authorize.status, 200);
+  assert.match(await authorize.text(), /n8n Workflows/);
+  const wrongRedirect = await f.handler.fetch(new Request(`http://127.0.0.1:4020/oauth/authorize?${new URLSearchParams({ client_id: n8nClient.clientId, redirect_uri: "https://n8n.scalyns.com/wrong", response_type: "code", resource: "http://127.0.0.1:4020/mcp", scope: "workspace.memberships.read", code_challenge_method: "S256", code_challenge: pkceChallenge("synthetic-pkce-verifier-with-43-characters-abc") })}`));
+  assert.equal(wrongRedirect.status, 400);
 });
 
 test("gateway asks for a tenant on every authorization even when a previous tenant cookie exists", async () => {
@@ -232,6 +316,44 @@ test("gateway refreshes an expired tenant token before proxying", async () => {
   assert.equal(response.status, 200);
   assert.equal(f.tokenCalls(), before + 1);
   assert.equal(f.upstream().authorization, "Bearer tenant-access-token-with-enough-length");
+});
+
+test("gateway serializes tenant refresh and reuses the refreshed token", async () => {
+  const f = await fixture();
+  const token = await completeAuthorization(f.handler);
+  const access = await f.store.getTokenByHash(hashToken(token.access_token));
+  const connection = await f.store.getConnection(access!.connectionId);
+  await f.store.updateConnectionTenantTokens(connection!.id, encryptValue("expired-tenant-access-token", storageKey), connection!.tenantRefreshTokenEncrypted, new Date(Date.now() - 1_000));
+  f.delayTenantToken(50);
+  const before = f.tokenCalls();
+  const responses = await Promise.all([1, 2].map(() => f.handler.fetch(new Request("http://127.0.0.1:4020/mcp", { method: "POST", headers: { authorization: `Bearer ${token.access_token}` }, body: "{}" }))));
+  assert.deepEqual(responses.map((response) => response.status), [200, 200]);
+  assert.equal(f.tokenCalls(), before + 1);
+});
+
+test("gateway separates transient tenant failure from a rejected refresh grant", async () => {
+  const f = await fixture();
+  const token = await completeAuthorization(f.handler);
+  const access = await f.store.getTokenByHash(hashToken(token.access_token));
+  const connection = await f.store.getConnection(access!.connectionId);
+  await f.store.updateConnectionTenantTokens(connection!.id, encryptValue("expired-tenant-access-token", storageKey), connection!.tenantRefreshTokenEncrypted, new Date(Date.now() - 1_000));
+  f.failTenantToken({ status: 503, body: { error: "temporarily_unavailable" }, retryAfter: "7" });
+  const transient = await f.handler.fetch(new Request("http://127.0.0.1:4020/mcp", { method: "POST", headers: { authorization: `Bearer ${token.access_token}` }, body: "{}" }));
+  assert.equal(transient.status, 503);
+  assert.equal(transient.headers.get("retry-after"), "7");
+  assert.equal(transient.headers.get("www-authenticate"), null);
+  f.failTenantToken({ status: 400, body: { error: "invalid_grant" } });
+  const expired = await f.handler.fetch(new Request("http://127.0.0.1:4020/mcp", { method: "POST", headers: { authorization: `Bearer ${token.access_token}` }, body: "{}" }));
+  assert.equal(expired.status, 401);
+  assert.match(expired.headers.get("www-authenticate") ?? "", /Reconnect/);
+});
+
+test("gateway rotates a refresh token only once under concurrent redemption", async () => {
+  const f = await fixture();
+  const token = await completeAuthorization(f.handler);
+  const refresh = () => f.handler.fetch(new Request("http://127.0.0.1:4020/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", client_id: "scalyns-chatgpt-private", refresh_token: token.refresh_token, resource: "http://127.0.0.1:4020/mcp" }) }));
+  const responses = await Promise.all([refresh(), refresh()]);
+  assert.deepEqual(responses.map((response) => response.status).sort(), [200, 400]);
 });
 
 test("gateway maps a connection to one tenant and rejects a disabled tenant", async () => {

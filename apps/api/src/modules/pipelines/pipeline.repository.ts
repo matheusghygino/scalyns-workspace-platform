@@ -268,6 +268,16 @@ export async function archiveLeadRecord(database: typeof db, workspaceId: string
   return row ?? null;
 }
 
+export async function findArchivedLeadRecord(database: typeof db, workspaceId: string, leadId: string) {
+  const [row] = await database.select().from(leads).where(and(eq(leads.id, leadId), eq(leads.workspaceId, workspaceId))).limit(1);
+  return row ?? null;
+}
+
+export async function restoreLeadRecord(database: typeof db, workspaceId: string, leadId: string) {
+  const [row] = await database.update(leads).set({ archivedAt: null, updatedAt: new Date() }).where(and(eq(leads.id, leadId), eq(leads.workspaceId, workspaceId), sql`${leads.archivedAt} is not null`)).returning();
+  return row ?? null;
+}
+
 export async function archivePipelineLeads(database: typeof db, workspaceId: string, pipelineId: string) {
   const rows = await database.update(leads).set({ archivedAt: new Date(), updatedAt: new Date() }).where(and(eq(leads.workspaceId, workspaceId), eq(leads.pipelineId, pipelineId), isNull(leads.archivedAt))).returning({ id: leads.id });
   return rows.length;

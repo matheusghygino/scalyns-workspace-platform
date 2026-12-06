@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import test from "node:test";
+import { eq } from "drizzle-orm";
 
 const url = process.env.MARKETING_TEST_DATABASE_URL;
 test("Marketing sequences: activation, enrollment, eligibility, suppression and cancellation", { skip: url ? false : "Run node scripts/test-integrations.mjs --marketing", timeout: 120_000 }, async (suite) => {
@@ -10,7 +11,7 @@ test("Marketing sequences: activation, enrollment, eligibility, suppression and 
   const { migrate } = await import("drizzle-orm/node-postgres/migrator");
   const { copyDefaultRolesToWorkspace } = await import("../workspaces/workspace.bootstrap.js");
   const { hashPassword } = await import("../../shared/auth/passwords.js");
-  const { activateMarketingSequence, cancelMarketingEnrollment, createMarketingSequence, createMarketingSuppression, enrollLeadInSequence, getMarketingSequence, importMarketingEnrollments, previewMarketingSequence, retryMarketingDelivery } = await import("./marketing-sequence.service.js");
+  const { activateMarketingSequence, cancelMarketingEnrollment, createMarketingSequence, createMarketingSuppression, enrollLeadInSequence, getMarketingSequence, importMarketingEnrollments, moveStageLeadsIntoSequence, previewMarketingSequence, retryMarketingDelivery } = await import("./marketing-sequence.service.js");
   const { claimDelivery, consumeBudget, listDueDeliveries, releaseBudget, reserveBudget, updateDelivery, updateEnrollment } = await import("./marketing-sequence.repository.js");
   const { dayKey } = await import("./marketing-sequence.time.js");
 
@@ -29,11 +30,15 @@ test("Marketing sequences: activation, enrollment, eligibility, suppression and 
     await db.insert(membershipAppGrants).values({ workspaceId: workspace!.id, membershipId: membership!.id, appKey: "crm" });
     const [pipeline] = await db.insert(pipelines).values({ workspaceId: workspace!.id, key: `reengage-${randomUUID()}`, name: "Reengagement test", purpose: "reactivation", visibility: "workspace", ownerMembershipId: membership!.id, legacyAccess: false }).returning();
     const [stage] = await db.insert(pipelineStages).values({ workspaceId: workspace!.id, pipelineId: pipeline!.id, key: "eligible", name: "Eligible", order: 10, type: "open" }).returning();
+    const [bulkSourcePipeline] = await db.insert(pipelines).values({ workspaceId: workspace!.id, key: `source-${randomUUID()}`, name: "Bulk source test", purpose: "reactivation", visibility: "workspace", ownerMembershipId: membership!.id, legacyAccess: false }).returning();
+    const [bulkSourceStage] = await db.insert(pipelineStages).values({ workspaceId: workspace!.id, pipelineId: bulkSourcePipeline!.id, key: "lost", name: "Lost", order: 10, type: "open" }).returning();
+    const [destinationPipeline] = await db.insert(pipelines).values({ workspaceId: workspace!.id, key: `target-${randomUUID()}`, name: "Target test", purpose: "reactivation", visibility: "workspace", ownerMembershipId: membership!.id, legacyAccess: false }).returning();
+    const [destinationStage] = await db.insert(pipelineStages).values({ workspaceId: workspace!.id, pipelineId: destinationPipeline!.id, key: "to-reengage", name: "To re-engage", order: 10, type: "open" }).returning();
     const [account] = await db.insert(emailAccounts).values({ workspaceId: workspace!.id, type: "marketing", provider: "smtp_imap", email: "marketing@example.test", displayName: "Synthetic Marketing", status: "connected", smtpHost: "smtp.example.test", smtpPort: 587, smtpSecure: false, smtpUsername: "synthetic", smtpPassword: "synthetic-password" }).returning();
     const [template] = await db.insert(emailTemplates).values({ workspaceId: workspace!.id, name: "Synthetic reengagement", subject: "Hello {{contact.firstName}}", htmlBody: "<p>Hello {{contact.firstName}}</p><a href=\"{{unsubscribeUrl}}\">Unsubscribe</a>", textBody: "Hello {{contact.firstName}} {{unsubscribeUrl}}", status: "active" }).returning();
-    async function leadWithEmail(email: string | null) {
+    async function leadWithEmail(email: string | null, location = { pipelineId: pipeline!.id, stageId: stage!.id }) {
       const [contact] = await db.insert(contacts).values({ workspaceId: workspace!.id, type: "person", fullName: "Synthetic Contact", firstName: "Synthetic", primaryEmail: email, ownerMembershipId: membership!.id, createdByMembershipId: membership!.id }).returning();
-      const [lead] = await db.insert(leads).values({ workspaceId: workspace!.id, pipelineId: pipeline!.id, stageId: stage!.id, title: "Synthetic reengagement lead", primaryContactId: contact!.id, ownerMembershipId: membership!.id, createdByMembershipId: membership!.id }).returning();
+      const [lead] = await db.insert(leads).values({ workspaceId: workspace!.id, pipelineId: location.pipelineId, stageId: location.stageId, title: "Synthetic reengagement lead", primaryContactId: contact!.id, ownerMembershipId: membership!.id, createdByMembershipId: membership!.id }).returning();
       return { contact: contact!, lead: lead! };
     }
     const actor = { membershipId: membership!.id, permissions: undefined, userId: user!.id, workspaceId: workspace!.id };
@@ -59,6 +64,22 @@ test("Marketing sequences: activation, enrollment, eligibility, suppression and 
     assert.equal(sequence.status, "draft");
     const active = await activateMarketingSequence(db, sequence.id, actor);
     assert.equal(active.status, "active");
+    const bulkSequence = await createMarketingSequence(db, {
+      dailyLimit: 50,
+      description: "Synthetic bulk sequence",
+      eligibilityPipelineId: destinationPipeline!.id,
+      eligibilityStageId: destinationStage!.id,
+      emailAccountId: account!.id,
+      entryWaitDays: 0,
+      initialDailyLimit: 20,
+      name: "Synthetic bulk sequence",
+      rampUpDays: 7,
+      sendHour: 9,
+      sendMinute: 0,
+      steps: [{ dayOffset: 0, stepNo: 1, templateId: template!.id }],
+      timezone: "America/New_York",
+    }, actor);
+    await activateMarketingSequence(db, bulkSequence.id, actor);
 
     await suite.test("enrollment calculates the wait and rejects a duplicate active contact", async () => {
       const { contact, lead } = await leadWithEmail("eligible@example.test");
@@ -99,7 +120,22 @@ test("Marketing sequences: activation, enrollment, eligibility, suppression and 
       const preview = await importMarketingEnrollments(db, sequence.id, { dryRun: true, enteredAt: new Date(Date.now() - 61 * 86_400_000).toISOString(), leadIds: [buyer.lead.id] }, actor);
       assert.equal(preview.results[0]?.eligible, false);
       assert.equal(preview.results[0]?.reason, "purchased");
-    });    await suite.test("generic import supports dry-run and administrative delivery retry", async () => {
+    });
+    await suite.test("stage bulk move previews and enrolls cards in the destination-compatible sequence", async () => {
+      const candidate = await leadWithEmail("bulk@example.test", { pipelineId: bulkSourcePipeline!.id, stageId: bulkSourceStage!.id });
+      const enteredAt = new Date(Date.now() - 61 * 86_400_000);
+      await db.update(leads).set({ stageEnteredAt: enteredAt }).where(eq(leads.id, candidate.lead.id));
+      const input = { limit: 200, sourcePipelineId: bulkSourcePipeline!.id, sourceStageId: bulkSourceStage!.id, targetPipelineId: destinationPipeline!.id, targetStageId: destinationStage!.id };
+      const preview = await moveStageLeadsIntoSequence(db, bulkSequence.id, { ...input, dryRun: true }, actor);
+      assert.ok(preview.candidates?.some((row) => row.leadId === candidate.lead.id));
+      const result = await moveStageLeadsIntoSequence(db, bulkSequence.id, { ...input, dryRun: false }, actor);
+      assert.equal(result.moved, 1);
+      assert.equal(result.enrolled, 1);
+      const [moved] = await db.select().from(leads).where(eq(leads.id, candidate.lead.id));
+      assert.equal(moved?.pipelineId, destinationPipeline!.id);
+      assert.equal(moved?.stageId, destinationStage!.id);
+    });
+    await suite.test("generic import supports dry-run and administrative delivery retry", async () => {
       const candidate = await leadWithEmail("import@example.test");
       const enteredAt = new Date(Date.now() - 61 * 86_400_000).toISOString();
       const preview = await importMarketingEnrollments(db, sequence.id, { dryRun: true, enteredAt, leadIds: [candidate.lead.id] }, actor);
@@ -114,7 +150,8 @@ test("Marketing sequences: activation, enrollment, eligibility, suppression and 
       await updateEnrollment(db, workspace!.id, enrollmentId, { exitReason: "failed", state: "cancelled" });
       const retried = await retryMarketingDelivery(db, delivery.id, actor);
       assert.equal(retried?.status, "scheduled");
-    });    await suite.test("phone-only contacts and suppressed addresses are rejected", async () => {
+    });
+    await suite.test("phone-only contacts and suppressed addresses are rejected", async () => {
       const phoneOnly = await leadWithEmail(null);
       await assert.rejects(() => enrollLeadInSequence(db, sequence.id, { leadId: phoneOnly.lead.id }, actor), (error: unknown) => error instanceof Error && error.message === "sequence_contact_email_required");
       const suppressed = await leadWithEmail("suppressed@example.test");

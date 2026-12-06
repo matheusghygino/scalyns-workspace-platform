@@ -1,4 +1,4 @@
-import { isAssistantMcpConfirmedActionName, isAssistantMcpWriteName } from "@scalyns/api-contracts";
+import { assistantMcpMaxRequestBodyBytes, isAssistantMcpConfirmedActionName, isAssistantMcpWriteName } from "@scalyns/api-contracts";
 import { badRequest, notFound } from "../../shared/http/errors.js";
 import { readJson, sendJson, type Router } from "../../shared/http/router.js";
 import { isDelegationClient, readOAuthAccessToken } from "../oauth/oauth.provider.js";
@@ -20,8 +20,11 @@ export function registerAssistantCommandRoutes(router: Router) {
     if (!isAssistantMcpWriteName(tool) && !isAssistantMcpConfirmedActionName(tool)) throw badRequest("unknown_tool");
     const { grant, token } = credentials;
     const actor = { userId: grant.userId, workspaceId: grant.workspaceId, membershipId: grant.membershipId, grantId: grant.id, providerGrantId: grant.providerGrantId, origin: "mcp" as const, scopes: [...token.scopes], correlationId: context.response.getHeader("x-request-id")?.toString() };
-    const input = await readJson(context.request, 16_384);
+    const input = await readJson(context.request, assistantMcpMaxRequestBodyBytes);
     if (isAssistantMcpConfirmedActionName(tool)) return executeAssistantMcpConfirmedAction(context.db, actor, tool, input);
-    return executeAssistantMcpWrite(context.db, actor, tool, input);
+    const rawIdempotencyKey = context.request.headers["idempotency-key"];
+    const idempotencyKey = typeof rawIdempotencyKey === "string" ? rawIdempotencyKey.trim() : "";
+    if (idempotencyKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(idempotencyKey)) throw badRequest("idempotency_key_invalid");
+    return executeAssistantMcpWrite(context.db, actor, tool, input, idempotencyKey || undefined);
   });
 }

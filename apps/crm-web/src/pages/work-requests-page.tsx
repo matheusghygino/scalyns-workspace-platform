@@ -75,6 +75,9 @@ export function WorkRequestsPage(props: { workspaceId: string }) {
   const [listState, setListState] = useState<{ error: string; items: WorkRequestRecord[]; loading: boolean; total: number }>({ error: "", items: [], loading: true, total: 0 });
   const [listPage, setListPage] = useState(1);
   const listPageSize = 25;
+  const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [deletingRequestId, setDeletingRequestId] = useState<string | null>(null);
   const [summary, setSummary] = useState<WorkRequestSummary>({ byStatus: {}, dueToday: 0, overdue: 0, total: 0 });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -147,6 +150,8 @@ export function WorkRequestsPage(props: { workspaceId: string }) {
   const scopeKey = context ? scopeQuery(scope, context) : "";
   const filtersKey = JSON.stringify(filters);
 
+  useEffect(() => { setSelectedRequestIds([]); }, [scopeKey, selectedBoardId, quickView, debouncedSearch, filtersKey, listPage, viewMode]);
+
   function boardParams(extra: Record<string, string | number> = {}) {
     const query = new URLSearchParams();
     if (scopeKey) for (const [key, value] of new URLSearchParams(scopeKey)) query.set(key, value);
@@ -190,6 +195,11 @@ export function WorkRequestsPage(props: { workspaceId: string }) {
   function canMoveRequest(request: WorkRequestRecord) {
     if (!context || !selectedBoard) return false;
     return ["update", "assign", "complete", "archive"].some((action) => hasCrmPermission(context, "work_requests", action, request, selectedBoard));
+  }
+
+  function canArchiveRequest(request: WorkRequestRecord) {
+    if (!context || !selectedBoard) return false;
+    return hasCrmPermission(context, "work_requests", "archive", request, selectedBoard);
   }
 
   function requestMove(id: string, columnId: string) {
@@ -471,12 +481,86 @@ export function WorkRequestsPage(props: { workspaceId: string }) {
     }
   }
 
+  async function bulkMoveRequests(status: WorkRequestStatus) {
+    if (!selectedRequestIds.length || bulkBusy) return;
+    setBulkBusy(true);
+    setError("");
+    setSuccess("");
+    const results = await Promise.all(selectedRequestIds.map(async (id) => {
+      try {
+        const response = await fetchJson(`/work-requests/${id}`, { body: { status }, csrf: true, method: "PATCH", workspaceId: props.workspaceId });
+        return response.ok ? { id, ok: true } : { id, ok: false, message: getApiErrorMessage(await response.json()) };
+      } catch {
+        return { id, ok: false, message: t("error.request_failed") };
+      }
+    }));
+    const failed = results.filter((result) => !result.ok);
+    setSelectedRequestIds(failed.map((result) => result.id));
+    const firstFailure = failed[0];
+    if (firstFailure && "message" in firstFailure && firstFailure.message) setError(firstFailure.message);
+    else setSuccess(t("common.bulk_updated"));
+    await loadList();
+    setBulkBusy(false);
+  }
+
+  async function bulkDeleteRequests() {
+    if (!selectedRequestIds.length || bulkBusy) return;
+    if (!confirm(`${t("common.delete_selected")} (${selectedRequestIds.length})?`)) return;
+    setBulkBusy(true);
+    setError("");
+    setSuccess("");
+    const results = await Promise.all(selectedRequestIds.map(async (id) => {
+      try {
+        const response = await fetchJson(`/work-requests/${id}`, { csrf: true, method: "DELETE", workspaceId: props.workspaceId });
+        return response.ok ? { id, ok: true } : { id, ok: false, message: getApiErrorMessage(await response.json()) };
+      } catch {
+        return { id, ok: false, message: t("error.request_failed") };
+      }
+    }));
+    const failed = results.filter((result) => !result.ok);
+    setSelectedRequestIds(failed.map((result) => result.id));
+    const firstFailure = failed[0];
+    if (firstFailure && "message" in firstFailure && firstFailure.message) setError(firstFailure.message);
+    else setSuccess(t("common.bulk_deleted"));
+    await loadList();
+    setBulkBusy(false);
+  }
+
+  async function deleteRequest(request: WorkRequestRecord) {
+    if (deletingRequestId || !confirm(t("work_requests.confirm_delete"))) return;
+    setDeletingRequestId(request.id);
+    setError("");
+    setSuccess("");
+    try {
+      const response = await fetchJson(`/work-requests/${request.id}`, { csrf: true, method: "DELETE", workspaceId: props.workspaceId });
+      if (!response.ok) throw new Error(getApiErrorMessage(await response.json()));
+      if (drawer?.id === request.id) {
+        setDrawer(null);
+        const url = new URL(window.location.href);
+        url.searchParams.delete("requestId");
+        url.searchParams.delete("workRequestId");
+        window.history.replaceState(null, "", url);
+      }
+      setSelectedRequestIds((current) => current.filter((id) => id !== request.id));
+      setSuccess(t("work_requests.deleted"));
+      await loadList();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t("error.request_failed"));
+    } finally {
+      setDeletingRequestId(null);
+    }
+  }
+
   const metrics = {
     dueToday: summary.dueToday,
     open: Object.entries(summary.byStatus).reduce((total, [entryStatus, count]) => total + (["done", "archived", "canceled"].includes(entryStatus) ? 0 : count), 0),
     overdue: summary.overdue,
     waiting: summary.byStatus.waiting ?? 0,
   };
+
+  const selectedRequests = listState.items.filter((request) => selectedRequestIds.includes(request.id));
+  const canMoveSelected = selectedRequests.some((request) => canMoveRequest(request));
+  const canDeleteSelected = selectedRequests.some((request) => canArchiveRequest(request));
 
   return (
     <div className="space-y-5">
@@ -545,15 +629,26 @@ export function WorkRequestsPage(props: { workspaceId: string }) {
           {listState.error ? <Alert tone="danger">{listState.error}<Button className="ml-3" onClick={() => void loadList()}>{t("common.retry")}</Button></Alert> : null}
           {listState.loading && !listState.items.length ? <EmptyState title={t("work_requests.loading")} description={t("work_requests.loading_description")} /> : null}
           {!listState.loading && !listState.items.length && !listState.error ? <EmptyState title={t("work_requests.empty_title")} description={t("work_requests.empty_description")} /> : null}
-          {listState.items.length ? <div className="overflow-hidden rounded-panel border border-surface-border bg-surface-panel shadow-sm"><div className="divide-y divide-surface-border md:hidden">{listState.items.map((request) => <WorkRequestMobileCard key={request.id} request={request} onOpen={openRequest} />)}</div><table className="hidden min-w-full text-left text-sm md:table"><thead className="border-b bg-surface-canvas text-xs uppercase tracking-wide text-text-muted"><tr><th className="px-4 py-3">{t("work_requests.request")}</th><th className="px-4 py-3">{t("common.status")}</th><th className="px-4 py-3">{t("common.priority")}</th><th className="px-4 py-3">{t("common.owner")}</th><th className="px-4 py-3">{t("work_requests.due_date")}</th><th className="px-4 py-3">{t("work_requests.category")}</th><th className="px-4 py-3">{t("work_requests.related_to")}</th><th className="px-4 py-3">{t("common.updated_at")}</th></tr></thead><tbody className="divide-y divide-surface-border">{listState.items.map((request) => <tr className="hover:bg-surface-canvas" key={request.id}><td className="max-w-xs px-4 py-3"><button className="block truncate font-semibold text-text-primary hover:underline" type="button" onClick={() => void openRequest(request)}>{request.title}</button>{request.isOverdue ? <span className="mt-1 inline-block rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">{t("work_requests.overdue")}</span> : null}</td><td className="px-4 py-3"><StatusBadge status={request.status} /></td><td className="px-4 py-3"><PriorityBadge priority={request.priority} /></td><td className="px-4 py-3 text-text-muted">{request.owner?.name || request.owner?.email || "-"}</td><td className="px-4 py-3 text-text-muted">{formatDate(request.dueDate)}</td><td className="px-4 py-3 text-text-muted">{request.category?.name ?? "-"}</td><td className="px-4 py-3 text-text-muted">{relatedTo(request)}</td><td className="px-4 py-3 text-text-muted">{formatDate(request.updatedAt)}</td></tr>)}</tbody></table></div> : null}
-          {listState.total > listPageSize ? <Pagination firstItem={(listPage - 1) * listPageSize + 1} lastItem={Math.min(listPage * listPageSize, listState.total)} page={listPage} pageSize={listPageSize} pageSizeOptions={[listPageSize]} totalItems={listState.total} totalPages={Math.max(1, Math.ceil(listState.total / listPageSize))} onPageChange={setListPage} onPageSizeChange={() => undefined} /> : null}
+          {selectedRequestIds.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-panel border border-surface-border bg-surface-panel px-3 py-2 shadow-sm">
+              <span className="text-sm font-medium text-text-primary">{t("common.selected")}: {selectedRequestIds.length}</span>
+              {canMoveSelected ? <select aria-label={t("common.move_selected")} className="rounded-lg border border-surface-border bg-surface-panel px-3 py-2 text-sm" defaultValue="" disabled={bulkBusy} onChange={(event) => { const status = event.target.value as WorkRequestStatus; event.target.value = ""; if (status) void bulkMoveRequests(status); }}>
+                <option value="" disabled>{t("common.move_selected")}...</option>
+                {boardStatuses.map((status) => <option key={status} value={status}>{t(`work_requests.status_${status}`)}</option>)}
+              </select> : null}
+              {canDeleteSelected ? <Button variant="danger" disabled={bulkBusy} onClick={() => void bulkDeleteRequests()}>{t("common.delete_selected")} ({selectedRequestIds.length})</Button> : null}
+              <Button disabled={bulkBusy} onClick={() => setSelectedRequestIds([])}>{t("common.clear_selection")}</Button>
+            </div>
+          ) : null}
+          {listState.items.length ? <div className="overflow-hidden rounded-panel border border-surface-border bg-surface-panel shadow-sm"><div className="divide-y divide-surface-border md:hidden">{listState.items.map((request) => <WorkRequestMobileCard key={request.id} request={request} selected={selectedRequestIds.includes(request.id)} onToggleSelect={() => setSelectedRequestIds((current) => current.includes(request.id) ? current.filter((id) => id !== request.id) : [...current, request.id])} onOpen={openRequest} canDelete={canArchiveRequest(request)} deleting={deletingRequestId === request.id} onDelete={() => void deleteRequest(request)} />)}</div><table className="hidden min-w-full text-left text-sm md:table"><thead className="border-b bg-surface-canvas text-xs uppercase tracking-wide text-text-muted"><tr><th className="w-10 px-4 py-3"><input aria-label={t("common.selected")} checked={listState.items.length > 0 && listState.items.every((request) => selectedRequestIds.includes(request.id))} type="checkbox" onChange={(event) => setSelectedRequestIds(event.target.checked ? listState.items.map((request) => request.id) : [])} /></th><th className="px-4 py-3">{t("work_requests.request")}</th><th className="px-4 py-3">{t("common.status")}</th><th className="px-4 py-3">{t("common.priority")}</th><th className="px-4 py-3">{t("common.owner")}</th><th className="px-4 py-3">{t("work_requests.due_date")}</th><th className="px-4 py-3">{t("work_requests.category")}</th><th className="px-4 py-3">{t("work_requests.related_to")}</th><th className="px-4 py-3">{t("common.updated_at")}</th><th className="px-4 py-3 text-right">{t("common.actions")}</th></tr></thead><tbody className="divide-y divide-surface-border">{listState.items.map((request) => <tr className={selectedRequestIds.includes(request.id) ? "bg-brand-soft/30" : "hover:bg-surface-canvas"} key={request.id}><td className="w-10 px-4 py-3"><input aria-label={request.title} checked={selectedRequestIds.includes(request.id)} type="checkbox" onChange={() => setSelectedRequestIds((current) => current.includes(request.id) ? current.filter((id) => id !== request.id) : [...current, request.id])} /></td><td className="max-w-xs px-4 py-3"><button className="block truncate font-semibold text-text-primary hover:underline" type="button" onClick={() => void openRequest(request)}>{request.title}</button>{request.isOverdue ? <span className="mt-1 inline-block rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">{t("work_requests.overdue")}</span> : null}</td><td className="px-4 py-3"><StatusBadge status={request.status} /></td><td className="px-4 py-3"><PriorityBadge priority={request.priority} /></td><td className="px-4 py-3 text-text-muted">{request.owner?.name || request.owner?.email || "-"}</td><td className="px-4 py-3 text-text-muted">{formatDate(request.dueDate)}</td><td className="px-4 py-3 text-text-muted">{request.category?.name ?? "-"}</td><td className="px-4 py-3 text-text-muted">{relatedTo(request)}</td><td className="px-4 py-3 text-text-muted">{formatDate(request.updatedAt)}</td><td className="px-4 py-3"><div className="flex justify-end gap-2"><Button size="sm" variant="ghost" onClick={() => void openRequest(request)}>{t("common.view")}</Button>{canArchiveRequest(request) ? <Button size="sm" variant="dangerSecondary" disabled={deletingRequestId === request.id} onClick={() => void deleteRequest(request)}>{t("common.delete")}</Button> : null}</div></td></tr>)}</tbody></table></div> : null}
+          {listState.total > listPageSize ? <Pagination firstItem={(listPage - 1) * listPageSize + 1} lastItem={Math.min(listPage * listPageSize, listState.total)} page={listPage} pageSize={listPageSize} pageSizeOptions={[listPageSize]} totalItems={listState.total} totalPages={Math.max(1, Math.ceil(listState.total / listPageSize))} onPageChange={(page) => { setSelectedRequestIds([]); setListPage(page); }} onPageSizeChange={() => undefined} /> : null}
         </div>
       )}
 
       {createOpen ? <QuickCreateModal boardName={selectedBoard?.name} categories={categories} memberships={memberships} onClose={() => setCreateOpen(false)} onSubmit={submitQuickCreate} saving={saving} /> : null}
       {boardDraft ? <BoardDialog board={boardDraft.board} context={context} directory={directory} saving={saving} onArchive={archiveBoard} onClose={() => setBoardDraft(null)} onSubmit={saveBoard} /> : null}
       {categoriesOpen ? <CategoryManager categories={categories} saving={saving} onArchive={archiveCategory} onClose={() => setCategoriesOpen(false)} onCreate={createCategory} /> : null}
-      {drawer ? <WorkRequestDrawer board={selectedBoard} categories={categories} contacts={contacts} isAdmin={context?.isAdmin ?? false} memberships={memberships} organizations={organizations} request={drawer} saving={saving} workspaceId={props.workspaceId} onAddChecklistItem={addChecklistItem} onAddComment={addComment} onClose={() => {
+      {drawer ? <WorkRequestDrawer board={selectedBoard} canDelete={canArchiveRequest(drawer)} categories={categories} contacts={contacts} deleting={deletingRequestId === drawer.id} isAdmin={context?.isAdmin ?? false} memberships={memberships} onDelete={() => void deleteRequest(drawer)} organizations={organizations} request={drawer} saving={saving} workspaceId={props.workspaceId} onAddChecklistItem={addChecklistItem} onAddComment={addComment} onClose={() => {
         setDrawer(null);
         const url = new URL(window.location.href); url.searchParams.delete("requestId"); url.searchParams.delete("workRequestId"); window.history.replaceState(null, "", url);
       }} onDeleteChecklistItem={deleteChecklistItem} onSave={updateRequest} onStatusChange={changeStatus} onToggleChecklistItem={toggleChecklistItem} /> : null}
@@ -610,9 +705,9 @@ function initials(name: string) {
   return parts.map((part) => part[0]?.toUpperCase() ?? "").join("") || "?";
 }
 
-function WorkRequestMobileCard(props: { onOpen: (request: WorkRequestRecord) => void; request: WorkRequestRecord }) {
+function WorkRequestMobileCard(props: { canDelete: boolean; deleting: boolean; onDelete: () => void; onOpen: (request: WorkRequestRecord) => void; onToggleSelect: () => void; request: WorkRequestRecord; selected: boolean }) {
   const request = props.request;
-  return <article className="p-4"><button className="block w-full text-left" type="button" onClick={() => props.onOpen(request)}><span className="block font-semibold text-text-primary">{request.title}</span><span className="mt-2 flex flex-wrap gap-2"><StatusBadge status={request.status} /><PriorityBadge priority={request.priority} />{request.isOverdue ? <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">{t("work_requests.overdue")}</span> : null}</span><span className="mt-2 block text-sm text-text-muted">{formatDate(request.dueDate)} · {request.owner?.name || request.owner?.email || t("common.not_assigned")}</span><span className="mt-1 block text-sm text-text-muted">{relatedTo(request)}</span></button></article>;
+  return <article className={`p-4 ${props.selected ? "bg-brand-soft/30" : ""}`}><div className="mb-2 flex items-center gap-2"><input aria-label={request.title} checked={props.selected} type="checkbox" onChange={props.onToggleSelect} /><span className="text-xs text-text-muted">{t("common.selected")}</span></div><button className="block w-full text-left" type="button" onClick={() => props.onOpen(request)}><span className="block font-semibold text-text-primary">{request.title}</span><span className="mt-2 flex flex-wrap gap-2"><StatusBadge status={request.status} /><PriorityBadge priority={request.priority} />{request.isOverdue ? <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">{t("work_requests.overdue")}</span> : null}</span><span className="mt-2 block text-sm text-text-muted">{formatDate(request.dueDate)} · {request.owner?.name || request.owner?.email || t("common.not_assigned")}</span><span className="mt-1 block text-sm text-text-muted">{relatedTo(request)}</span></button><div className="mt-3 flex justify-end gap-2"><Button size="sm" variant="ghost" onClick={() => props.onOpen(request)}>{t("common.view")}</Button>{props.canDelete ? <Button size="sm" variant="dangerSecondary" disabled={props.deleting} onClick={props.onDelete}>{t("common.delete")}</Button> : null}</div></article>;
 }
 
 function QuickCreateModal(props: { boardName?: string; categories: CategoryRecord[]; memberships: MembershipRow[]; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void; saving: boolean }) {
@@ -623,9 +718,9 @@ function CategoryManager(props: { categories: CategoryRecord[]; onArchive: (cate
   return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-4"><section className="w-full max-w-xl rounded-panel bg-surface-panel p-6 shadow-2xl"><div className="mb-5 flex items-start justify-between gap-4"><div><h2 className="text-xl font-semibold">{t("work_requests.manage_categories")}</h2><p className="mt-1 text-sm text-text-muted">{t("work_requests.manage_categories_description")}</p></div><button className="rounded-lg border border-surface-border px-3 py-1.5 text-sm" type="button" onClick={props.onClose}>{t("common.close")}</button></div><form className="grid gap-3 sm:grid-cols-[1fr_auto_auto]" onSubmit={props.onCreate}><Input label={t("work_requests.category_name")} name="name" required /><Input defaultValue="#64748b" label={t("work_requests.category_color")} name="color" type="color" /><div className="flex items-end"><button className="rounded-xl bg-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={props.saving} type="submit">{t("work_requests.create_category")}</button></div></form><div className="mt-5 space-y-2">{props.categories.map((category) => <div className="flex items-center gap-3 rounded-xl border border-surface-border px-3 py-2" key={category.id}><span className="size-3 rounded-full" style={{ backgroundColor: category.color }} /><span className="flex-1 text-sm font-medium text-text-primary">{category.name}</span><button className="text-xs font-semibold text-red-600 disabled:opacity-50" disabled={props.saving} type="button" onClick={() => void props.onArchive(category)}>{t("common.delete")}</button></div>)}</div></section></div>;
 }
 
-function WorkRequestDrawer(props: { board?: BoardRecord | null; categories: CategoryRecord[]; contacts: ContactSummary[]; isAdmin?: boolean; memberships: MembershipRow[]; onAddChecklistItem: (request: WorkRequestRecord, event: FormEvent<HTMLFormElement>) => void; onAddComment: (request: WorkRequestRecord, event: FormEvent<HTMLFormElement>) => void; onClose: () => void; onDeleteChecklistItem: (request: WorkRequestRecord, item: ChecklistItemRecord) => void; onSave: (request: WorkRequestRecord, event: FormEvent<HTMLFormElement>) => void; onStatusChange: (request: WorkRequestRecord, status: WorkRequestStatus) => void; onToggleChecklistItem: (request: WorkRequestRecord, item: ChecklistItemRecord) => void; organizations: OrganizationSummary[]; request: WorkRequestRecord; saving: boolean; workspaceId: string }) {
+function WorkRequestDrawer(props: { board?: BoardRecord | null; canDelete: boolean; categories: CategoryRecord[]; contacts: ContactSummary[]; deleting: boolean; isAdmin?: boolean; memberships: MembershipRow[]; onAddChecklistItem: (request: WorkRequestRecord, event: FormEvent<HTMLFormElement>) => void; onAddComment: (request: WorkRequestRecord, event: FormEvent<HTMLFormElement>) => void; onClose: () => void; onDelete: () => void; onDeleteChecklistItem: (request: WorkRequestRecord, item: ChecklistItemRecord) => void; onSave: (request: WorkRequestRecord, event: FormEvent<HTMLFormElement>) => void; onStatusChange: (request: WorkRequestRecord, status: WorkRequestStatus) => void; onToggleChecklistItem: (request: WorkRequestRecord, item: ChecklistItemRecord) => void; organizations: OrganizationSummary[]; request: WorkRequestRecord; saving: boolean; workspaceId: string }) {
   const request = props.request;
-  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-4"><section className="max-h-[90dvh] w-full max-w-3xl overflow-auto rounded-panel bg-surface-panel p-6 shadow-2xl"><div className="mb-6 flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-text-subtle">{t("work_requests.title")}</p><h2 className="mt-2 text-2xl font-semibold text-text-primary">{request.title}</h2></div><button className="rounded-lg border border-surface-border px-3 py-1.5 text-sm" type="button" onClick={props.onClose}>{t("common.close")}</button></div><form className="space-y-5" onSubmit={(event) => props.onSave(request, event)}><section className="rounded-panel border border-surface-border p-4"><div className="grid gap-4 md:grid-cols-2"><Input defaultValue={request.title} label={t("common.title")} name="title" required /><Select defaultValue={request.status} label={t("common.status")} name="status" options={statuses.map((status) => ({ label: t(`work_requests.status_${status}`), value: status }))} /><Select defaultValue={request.priority} label={t("common.priority")} name="priority" options={priorities.map((priority) => ({ label: t(`work_requests.priority_${priority}`), value: priority }))} /><Select defaultValue={request.ownerMembershipId ?? ""} label={t("common.owner")} name="ownerMembershipId" options={props.memberships.map((row) => ({ label: memberName(row), value: row.membership.id }))} optional /><Input defaultValue={dateInputValue(request.dueDate)} label={t("work_requests.due_date")} name="dueDate" type="date" /><Select defaultValue={request.categoryId ?? ""} label={t("work_requests.category")} name="categoryId" options={props.categories.map((category) => ({ label: category.name, value: category.id }))} optional /><Select defaultValue={request.contactId ?? ""} label={t("common.contact")} name="contactId" options={props.contacts.map((contact) => ({ label: contactLabel(contact), value: contact.id }))} optional /><Select defaultValue={request.organizationId ?? ""} label={t("common.organization")} name="organizationId" options={props.organizations.map((organization) => ({ label: organization.name ?? organization.id, value: organization.id }))} optional /><Input defaultValue={request.relatedProjectRef ?? ""} label={t("work_requests.related_project_ref")} name="relatedProjectRef" /><label className="block text-sm md:col-span-2"><span className="font-medium text-text-primary">{t("common.description")}</span><textarea className="mt-1 min-h-28 w-full rounded-lg border border-surface-border px-3 py-2" defaultValue={request.description ?? ""} name="description" /></label><label className="block text-sm md:col-span-2"><span className="font-medium text-text-primary">{t("work_requests.waiting_reason")}</span><textarea className="mt-1 min-h-20 w-full rounded-lg border border-surface-border px-3 py-2" defaultValue={request.waitingReason ?? ""} name="waitingReason" /></label></div><div className="mt-4 flex flex-wrap justify-between gap-2"><button className="rounded-xl border border-surface-border px-4 py-2 text-sm" type="button" onClick={() => void props.onStatusChange(request, request.status === "done" ? "todo" : "done")}>{request.status === "done" ? t("work_requests.reopen") : t("work_requests.mark_done")}</button><button className="rounded-xl bg-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={props.saving} type="submit">{props.saving ? t("common.saving") : t("work_requests.save_changes")}</button></div></section></form><div className="mt-5 space-y-3">{props.board ? <ContainerAccessInfo container={props.board} isAdmin={props.isAdmin ?? false} /> : null}<AttachmentPanel entityId={request.id} entityType="work_request" workspaceId={props.workspaceId} /></div><ChecklistPanel request={request} saving={props.saving} onAdd={props.onAddChecklistItem} onDelete={props.onDeleteChecklistItem} onToggle={props.onToggleChecklistItem} /><ActivityPanel request={request} saving={props.saving} onAddComment={props.onAddComment} /><section className="mt-5 grid gap-3 sm:grid-cols-2"><Info label={t("common.status")} value={<StatusBadge status={request.status} />} /><Info label={t("common.priority")} value={<PriorityBadge priority={request.priority} />} /><Info label={t("common.owner")} value={request.owner?.name || request.owner?.email || "-"} /><Info label={t("common.updated_at")} value={formatDate(request.updatedAt)} /></section></section></div>;
+  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/50 p-4"><section className="max-h-[90dvh] w-full max-w-3xl overflow-auto rounded-panel bg-surface-panel p-6 shadow-2xl"><div className="mb-6 flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-text-subtle">{t("work_requests.title")}</p><h2 className="mt-2 text-2xl font-semibold text-text-primary">{request.title}</h2></div><div className="flex items-center gap-2">{props.canDelete ? <button className="rounded-lg border border-red-200 px-3 py-1.5 text-sm font-semibold text-red-700 disabled:opacity-50" disabled={props.deleting} type="button" onClick={props.onDelete}>{props.deleting ? t("common.saving") : t("common.delete")}</button> : null}<button className="rounded-lg border border-surface-border px-3 py-1.5 text-sm" type="button" onClick={props.onClose}>{t("common.close")}</button></div></div><form className="space-y-5" onSubmit={(event) => props.onSave(request, event)}><section className="rounded-panel border border-surface-border p-4"><div className="grid gap-4 md:grid-cols-2"><Input defaultValue={request.title} label={t("common.title")} name="title" required /><Select defaultValue={request.status} label={t("common.status")} name="status" options={statuses.map((status) => ({ label: t(`work_requests.status_${status}`), value: status }))} /><Select defaultValue={request.priority} label={t("common.priority")} name="priority" options={priorities.map((priority) => ({ label: t(`work_requests.priority_${priority}`), value: priority }))} /><Select defaultValue={request.ownerMembershipId ?? ""} label={t("common.owner")} name="ownerMembershipId" options={props.memberships.map((row) => ({ label: memberName(row), value: row.membership.id }))} optional /><Input defaultValue={dateInputValue(request.dueDate)} label={t("work_requests.due_date")} name="dueDate" type="date" /><Select defaultValue={request.categoryId ?? ""} label={t("work_requests.category")} name="categoryId" options={props.categories.map((category) => ({ label: category.name, value: category.id }))} optional /><Select defaultValue={request.contactId ?? ""} label={t("common.contact")} name="contactId" options={props.contacts.map((contact) => ({ label: contactLabel(contact), value: contact.id }))} optional /><Select defaultValue={request.organizationId ?? ""} label={t("common.organization")} name="organizationId" options={props.organizations.map((organization) => ({ label: organization.name ?? organization.id, value: organization.id }))} optional /><Input defaultValue={request.relatedProjectRef ?? ""} label={t("work_requests.related_project_ref")} name="relatedProjectRef" /><label className="block text-sm md:col-span-2"><span className="font-medium text-text-primary">{t("common.description")}</span><textarea className="mt-1 min-h-28 w-full rounded-lg border border-surface-border px-3 py-2" defaultValue={request.description ?? ""} name="description" /></label><label className="block text-sm md:col-span-2"><span className="font-medium text-text-primary">{t("work_requests.waiting_reason")}</span><textarea className="mt-1 min-h-20 w-full rounded-lg border border-surface-border px-3 py-2" defaultValue={request.waitingReason ?? ""} name="waitingReason" /></label></div><div className="mt-4 flex flex-wrap justify-between gap-2"><button className="rounded-xl border border-surface-border px-4 py-2 text-sm" type="button" onClick={() => void props.onStatusChange(request, request.status === "done" ? "todo" : "done")}>{request.status === "done" ? t("work_requests.reopen") : t("work_requests.mark_done")}</button><button className="rounded-xl bg-action px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={props.saving} type="submit">{props.saving ? t("common.saving") : t("work_requests.save_changes")}</button></div></section></form><div className="mt-5 space-y-3">{props.board ? <ContainerAccessInfo container={props.board} isAdmin={props.isAdmin ?? false} /> : null}<AttachmentPanel entityId={request.id} entityType="work_request" workspaceId={props.workspaceId} /></div><ChecklistPanel request={request} saving={props.saving} onAdd={props.onAddChecklistItem} onDelete={props.onDeleteChecklistItem} onToggle={props.onToggleChecklistItem} /><ActivityPanel request={request} saving={props.saving} onAddComment={props.onAddComment} /><section className="mt-5 grid gap-3 sm:grid-cols-2"><Info label={t("common.status")} value={<StatusBadge status={request.status} />} /><Info label={t("common.priority")} value={<PriorityBadge priority={request.priority} />} /><Info label={t("common.owner")} value={request.owner?.name || request.owner?.email || "-"} /><Info label={t("common.updated_at")} value={formatDate(request.updatedAt)} /></section></section></div>;
 }
 
 function ChecklistPanel(props: { onAdd: (request: WorkRequestRecord, event: FormEvent<HTMLFormElement>) => void; onDelete: (request: WorkRequestRecord, item: ChecklistItemRecord) => void; onToggle: (request: WorkRequestRecord, item: ChecklistItemRecord) => void; request: WorkRequestRecord; saving: boolean }) {

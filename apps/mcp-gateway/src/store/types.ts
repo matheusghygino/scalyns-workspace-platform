@@ -45,6 +45,7 @@ export interface AuthorizationRequestRecord {
 export interface ConnectionRecord {
   id: string;
   tenantId: string;
+  clientId: string | null;
   scopes: AssistantScope[];
   tenantAccessTokenEncrypted: string;
   tenantRefreshTokenEncrypted: string | null;
@@ -93,6 +94,7 @@ export interface CreateAuthorizationRequestInput {
 export interface CreateConnectionInput {
   id: string;
   tenantId: string;
+  clientId: string | null;
   scopes: AssistantScope[];
   tenantAccessTokenEncrypted: string;
   tenantRefreshTokenEncrypted: string | null;
@@ -105,6 +107,14 @@ export interface CreateTokenInput {
   connectionId: string;
   scopes: AssistantScope[];
   expiresAt: Date;
+}
+
+export interface RotateRefreshTokenInput {
+  currentTokenHash: string;
+  accessTokenHash: string;
+  refreshTokenHash: string;
+  accessTokenExpiresAt: Date;
+  refreshTokenExpiresAt: Date;
 }
 
 export interface GatewayStore {
@@ -124,9 +134,12 @@ export interface GatewayStore {
   createConnection(input: CreateConnectionInput): Promise<ConnectionRecord>;
   getConnection(id: string): Promise<ConnectionRecord | undefined>;
   updateConnectionTenantTokens(id: string, accessTokenEncrypted: string, refreshTokenEncrypted: string | null, expiresAt: Date): Promise<void>;
+  bindConnectionClient(id: string, clientId: string): Promise<void>;
+  withConnectionLock<T>(connectionId: string, operation: () => Promise<T>): Promise<T>;
   revokeConnection(id: string): Promise<void>;
   createToken(input: CreateTokenInput): Promise<TokenRecord>;
   getTokenByHash(tokenHash: string): Promise<TokenRecord | undefined>;
+  rotateRefreshToken(input: RotateRefreshTokenInput): Promise<TokenRecord | undefined>;
   revokeToken(tokenHash: string): Promise<void>;
   revokeConnectionTokens(connectionId: string): Promise<void>;
 }

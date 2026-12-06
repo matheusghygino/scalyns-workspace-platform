@@ -88,22 +88,30 @@ export async function prepareAssistantTurn(database: typeof db, env: ApiEnv, act
   const [previous] = await database.select().from(assistantTurns).where(eq(assistantTurns.id, input.requestId)).limit(1);
   const inputHash = createHash("sha256").update(JSON.stringify({ text: input.text, connectionId: input.connectionId, model: input.model })).digest("hex");
   if (previous) {
-    if (previous.userId !== actor.userId || previous.workspaceId !== actor.workspaceId || previous.conversationId !== id || previous.inputHash !== inputHash || previous.state !== "completed" || !previous.messageId) throw conflict("assistant_request_already_used");
-    const [message] = await database.select().from(assistantMessages).where(and(eq(assistantMessages.id, previous.messageId), eq(assistantMessages.conversationId, id))).limit(1);
-    if (!message) throw conflict("assistant_request_already_used");
-    const actions = await listAssistantActionsForMessages(database, turnActor, [message.id]);
-    return async (_signal: AbortSignal, emit: (event: AssistantStreamEvent) => void) => emit({ type: "done", message: messageDto(message, actions.get(message.id) ?? []), conversationId: id });
+    if (previous.userId !== actor.userId || previous.workspaceId !== actor.workspaceId || previous.conversationId !== id || previous.inputHash !== inputHash) throw conflict("assistant_request_already_used");
+    if (previous.state === "completed") {
+      const [message] = previous.messageId ? await database.select().from(assistantMessages).where(and(eq(assistantMessages.id, previous.messageId), eq(assistantMessages.conversationId, id))).limit(1) : [];
+      if (!message) throw conflict("assistant_request_already_used");
+      const actions = await listAssistantActionsForMessages(database, turnActor, [message.id]);
+      return async (_signal: AbortSignal, emit: (event: AssistantStreamEvent) => void) => emit({ type: "done", message: messageDto(message, actions.get(message.id) ?? []), conversationId: id });
+    }
   }
   await assistantRateLimit(database, `chat-turn:${actor.userId}:${actor.workspaceId}`, 10);
   const lease = randomUUID();
+  let retryAttempt = 1;
   await database.transaction(async (tx) => {
     const [locked] = await tx.select().from(assistantConversations).where(eq(assistantConversations.id, id)).for("update");
     if (!locked || locked.userId !== actor.userId || locked.workspaceId !== actor.workspaceId || locked.authorizationFingerprint !== context.fingerprint) throw conflict("assistant_history_access_changed");
     if (locked.leaseUntil && locked.leaseUntil.getTime() > Date.now()) throw conflict("assistant_conversation_busy");
-    const inserted = await tx.insert(assistantTurns).values({ id: input.requestId, conversationId: id, userId: actor.userId, workspaceId: actor.workspaceId, inputHash }).onConflictDoNothing().returning({ id: assistantTurns.id });
+    if (previous && previous.state !== "completed") {
+      if (previous.userMessageId) await tx.delete(assistantMessages).where(and(eq(assistantMessages.id, previous.userMessageId), eq(assistantMessages.conversationId, id), eq(assistantMessages.role, "user")));
+      await tx.delete(assistantTurns).where(and(eq(assistantTurns.id, input.requestId), inArray(assistantTurns.state, ["failed", "running"])));
+      retryAttempt = previous.attempt + 1;
+    }
+    const [userMessage] = await tx.insert(assistantMessages).values({ conversationId: id, role: "user", text: input.text }).returning({ id: assistantMessages.id });
+    const inserted = await tx.insert(assistantTurns).values({ id: input.requestId, conversationId: id, userId: actor.userId, workspaceId: actor.workspaceId, inputHash, attempt: retryAttempt, userMessageId: userMessage?.id }).onConflictDoNothing().returning({ id: assistantTurns.id });
     if (!inserted.length) throw conflict("assistant_request_already_used");
     await tx.update(assistantConversations).set({ leaseToken: lease, leaseUntil: new Date(Date.now() + 65_000), updatedAt: new Date() }).where(eq(assistantConversations.id, id));
-    await tx.insert(assistantMessages).values({ conversationId: id, role: "user", text: input.text });
   });
   return async (signal: AbortSignal, emit: (event: AssistantStreamEvent) => void) => {
     let completed = false;
@@ -115,7 +123,16 @@ export async function prepareAssistantTurn(database: typeof db, env: ApiEnv, act
     };
     const actionIds: string[] = [];
     try {
-      const messages: GatewayMessage[] = history.messages.slice(-20).map((message) => ({ role: message.role, text: message.text }));
+      let priorMessages = history.messages;
+      if (previous && previous.state !== "completed") {
+        if (previous.userMessageId) priorMessages = priorMessages.filter((message) => message.id !== previous.userMessageId);
+        else {
+          let unresolved = -1;
+          for (let index = priorMessages.length - 1; index >= 0; index -= 1) if (priorMessages[index]!.role === "user" && priorMessages[index]!.text === input.text) { unresolved = index; break; }
+          if (unresolved >= 0) priorMessages = priorMessages.filter((_, index) => index !== unresolved);
+        }
+      }
+      const messages: GatewayMessage[] = priorMessages.slice(-20).map((message) => ({ role: message.role, text: message.text }));
       while (messages.length > 1 && JSON.stringify(messages).length > 40_000) messages.shift();
       messages.push({ role: "user", text: input.text });
       const state = initialGatewayState(selected.connection.connectorKey, messages);
@@ -172,10 +189,13 @@ export async function prepareAssistantTurn(database: typeof db, env: ApiEnv, act
         appendGatewayResults(selected.connection.connectorKey, state, results);
       }
       throw badRequest("assistant_tool_limit");
+    } catch (error) {
+      await database.update(assistantTurns).set({ state: "failed", errorCode: error instanceof ApiError ? error.code : "assistant_turn_failed", updatedAt: new Date() }).where(and(eq(assistantTurns.id, input.requestId), eq(assistantTurns.state, "running")));
+      throw error;
     } finally {
       if (!completed) {
         await discardPendingAssistantActions(database, actionIds);
-        await database.update(assistantTurns).set({ state: "failed" }).where(and(eq(assistantTurns.id, input.requestId), eq(assistantTurns.state, "running")));
+        await database.update(assistantTurns).set({ state: "failed", updatedAt: new Date() }).where(and(eq(assistantTurns.id, input.requestId), eq(assistantTurns.state, "running")));
         await database.update(assistantConversations).set({ leaseToken: null, leaseUntil: null }).where(and(eq(assistantConversations.id, id), eq(assistantConversations.leaseToken, lease)));
       }
     }

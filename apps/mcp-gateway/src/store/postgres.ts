@@ -10,6 +10,7 @@ import type {
   CreateTenantInput,
   CreateTokenInput,
   GatewayStore,
+  RotateRefreshTokenInput,
   TenantRecord,
   TokenRecord,
 } from "./types.js";
@@ -114,9 +115,9 @@ export class PostgresGatewayStore implements GatewayStore {
 
   async createConnection(input: CreateConnectionInput): Promise<ConnectionRecord> {
     const result = await this.pool.query(
-      `INSERT INTO gateway_connections (id, tenant_id, scopes, tenant_access_token_encrypted, tenant_refresh_token_encrypted, tenant_token_expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [input.id, input.tenantId, JSON.stringify(input.scopes), input.tenantAccessTokenEncrypted, input.tenantRefreshTokenEncrypted, input.tenantTokenExpiresAt],
+      `INSERT INTO gateway_connections (id, tenant_id, client_id, scopes, tenant_access_token_encrypted, tenant_refresh_token_encrypted, tenant_token_expires_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [input.id, input.tenantId, input.clientId, JSON.stringify(input.scopes), input.tenantAccessTokenEncrypted, input.tenantRefreshTokenEncrypted, input.tenantTokenExpiresAt],
     );
     return mapConnection(result.rows[0]);
   }
@@ -132,6 +133,24 @@ export class PostgresGatewayStore implements GatewayStore {
        WHERE id = $1`,
       [id, accessTokenEncrypted, refreshTokenEncrypted, expiresAt],
     );
+  }
+
+  async bindConnectionClient(id: string, clientId: string): Promise<void> {
+    await this.pool.query(
+      "UPDATE gateway_connections SET client_id = $2, updated_at = now() WHERE id = $1 AND client_id IS NULL",
+      [id, clientId],
+    );
+  }
+
+  async withConnectionLock<T>(connectionId: string, operation: () => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [connectionId]);
+      return await operation();
+    } finally {
+      await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [connectionId]).catch(() => undefined);
+      client.release();
+    }
   }
 
   async revokeConnection(id: string): Promise<void> {
@@ -151,6 +170,36 @@ export class PostgresGatewayStore implements GatewayStore {
   async getTokenByHash(tokenHash: string): Promise<TokenRecord | undefined> {
     const result = await this.pool.query("SELECT * FROM gateway_tokens WHERE token_hash = $1", [tokenHash]);
     return result.rows[0] ? mapToken(result.rows[0]) : undefined;
+  }
+
+  async rotateRefreshToken(input: RotateRefreshTokenInput): Promise<TokenRecord | undefined> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const consumed = await client.query(
+        `UPDATE gateway_tokens SET revoked_at = now()
+         WHERE token_hash = $1 AND kind = 'refresh' AND revoked_at IS NULL AND expires_at > now()
+         RETURNING *`,
+        [input.currentTokenHash],
+      );
+      if (!consumed.rows[0]) {
+        await client.query("ROLLBACK");
+        return undefined;
+      }
+      const current = mapToken(consumed.rows[0]);
+      await client.query(
+        `INSERT INTO gateway_tokens (token_hash, kind, connection_id, scopes, expires_at)
+         VALUES ($1, 'access', $2, $3, $4), ($5, 'refresh', $2, $3, $6)`,
+        [input.accessTokenHash, current.connectionId, JSON.stringify(current.scopes), input.accessTokenExpiresAt, input.refreshTokenHash, input.refreshTokenExpiresAt],
+      );
+      await client.query("COMMIT");
+      return current;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async revokeToken(tokenHash: string): Promise<void> {
@@ -190,7 +239,7 @@ function mapRequest(row: Record<string, unknown>): AuthorizationRequestRecord {
 
 function mapConnection(row: Record<string, unknown>): ConnectionRecord {
   return {
-    id: String(row.id), tenantId: String(row.tenant_id), scopes: scopes(row.scopes), tenantAccessTokenEncrypted: String(row.tenant_access_token_encrypted),
+    id: String(row.id), tenantId: String(row.tenant_id), clientId: row.client_id ? String(row.client_id) : null, scopes: scopes(row.scopes), tenantAccessTokenEncrypted: String(row.tenant_access_token_encrypted),
     tenantRefreshTokenEncrypted: row.tenant_refresh_token_encrypted ? String(row.tenant_refresh_token_encrypted) : null,
     tenantTokenExpiresAt: asDate(row.tenant_token_expires_at), revokedAt: row.revoked_at ? asDate(row.revoked_at) : null,
     createdAt: asDate(row.created_at), updatedAt: asDate(row.updated_at),

@@ -1,4 +1,4 @@
-import { isAssistantToolName } from "@scalyns/api-contracts";
+import { assistantMcpMaxRequestBodyBytes, isAssistantToolName } from "@scalyns/api-contracts";
 import { badRequest, notFound } from "../../shared/http/errors.js";
 import { readJson, sendJson, type Router } from "../../shared/http/router.js";
 import { isDelegationClient, readOAuthAccessToken } from "../oauth/oauth.provider.js";
@@ -19,6 +19,6 @@ export function registerAssistantQueryRoutes(router: Router) {
     const name = context.params.tool!;
     if (!isAssistantToolName(name)) throw badRequest("unknown_tool");
     const { grant, token } = credentials;
-    return executeAssistantQuery(context.db, { userId: grant.userId, workspaceId: grant.workspaceId, membershipId: grant.membershipId, grantId: grant.id, providerGrantId: grant.providerGrantId, origin: "mcp", scopes: [...token.scopes], correlationId: context.response.getHeader("x-request-id")?.toString() }, name, await readJson(context.request, 16_384));
+    return executeAssistantQuery(context.db, { userId: grant.userId, workspaceId: grant.workspaceId, membershipId: grant.membershipId, grantId: grant.id, providerGrantId: grant.providerGrantId, origin: "mcp", scopes: [...token.scopes], correlationId: context.response.getHeader("x-request-id")?.toString() }, name, await readJson(context.request, assistantMcpMaxRequestBodyBytes));
   });
 }

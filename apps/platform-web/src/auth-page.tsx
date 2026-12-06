@@ -1,36 +1,65 @@
 import { Alert, AppIcon, Button, Field, Input } from "@scalyns/ui";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { DisplayPreferences } from "./display-preferences";
 import { errorMessage, workspaceRequest } from "./workspace-api";
 import { workspaceText as text, type WorkspaceMessage } from "./workspace-copy";
 
-export function AuthPage({ error: sessionError, invitationToken, onAuthenticated, onCancelInvitation }: {
+type SignInMode = "signin" | "forgot";
+
+export function AuthPage({ error: sessionError, invitationToken, resetToken, onAuthenticated, onCancelInvitation, onCancelReset }: {
   error: WorkspaceMessage | null;
   invitationToken: string | null;
+  resetToken: string | null;
   onAuthenticated: (workspaceId?: string) => Promise<void>;
   onCancelInvitation: () => void;
+  onCancelReset: () => void;
 }) {
   const [setup, setSetup] = useState(false);
+  const [mode, setMode] = useState<SignInMode>("signin");
   const [error, setError] = useState<WorkspaceMessage | null>(null);
+  const [notice, setNotice] = useState<WorkspaceMessage | null>(null);
+  const [resetDone, setResetDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const title = invitationToken ? "invite_title" : setup ? "setup_title" : "sign_in_title";
-  const description = invitationToken ? "invite_description" : setup ? "setup_description" : "sign_in_description";
+  const resetting = Boolean(resetToken);
+  const forgetting = !resetting && !invitationToken && !setup && mode === "forgot";
+  const title = resetting ? "reset_password_title" : invitationToken ? "invite_title" : setup ? "setup_title" : forgetting ? "forgot_password_title" : "sign_in_title";
+  const description = resetting ? "reset_password_description" : invitationToken ? "invite_description" : setup ? "setup_description" : forgetting ? "forgot_password_description" : "sign_in_description";
+
+  useEffect(() => {
+    setError(null);
+    setNotice(null);
+    setResetDone(false);
+  }, [resetToken]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (lock.current) return;
+    if (lock.current || resetDone) return;
     const form = new FormData(event.currentTarget);
     const name = String(form.get("name") ?? "").trim();
     const password = String(form.get("password") ?? "");
+    const confirmation = String(form.get("confirmPassword") ?? "");
     const email = String(form.get("email") ?? "").trim();
     const workspaceName = String(form.get("workspaceName") ?? "").trim();
-    if (((setup || invitationToken) && !name) || (setup && !workspaceName)) { setError("validation_error"); return; }
+    if (resetting) {
+      if (password !== confirmation) { setError("passwords_dont_match"); return; }
+    } else if (!forgetting && (((setup || invitationToken) && !name) || (setup && !workspaceName))) {
+      setError("validation_error");
+      return;
+    }
     lock.current = true;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      if (invitationToken) {
+      if (resetToken) {
+        await workspaceRequest("/auth/reset-password", { method: "POST", body: { password, token: resetToken } });
+        setResetDone(true);
+        setNotice("reset_password_done");
+      } else if (forgetting) {
+        await workspaceRequest("/auth/forgot-password", { method: "POST", body: { email, sourceApp: "workspace" } });
+        setNotice("forgot_password_sent");
+      } else if (invitationToken) {
         const result = await workspaceRequest<{ currentWorkspaceId: string }>(`/invitations/${encodeURIComponent(invitationToken)}/accept`, { method: "POST", body: { name, password } });
         await onAuthenticated(result.currentWorkspaceId);
       } else if (setup) {
@@ -73,20 +102,28 @@ export function AuthPage({ error: sessionError, invitationToken, onAuthenticated
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-text-muted">Scalyns Workspace</p>
           <h1 className="mt-2 text-2xl font-semibold tracking-tight">{text(title)}</h1>
           <p className="mt-3 text-sm leading-6 text-text-muted">{text(description)}</p>
-          <form className="mt-6 space-y-4" onSubmit={submit}>
+          {resetDone ? <div className="mt-6"><Alert tone="success">{text("reset_password_done")}</Alert></div> : <form className="mt-6 space-y-4" onSubmit={submit}>
             <fieldset className="space-y-4" disabled={busy}>
-              {setup || invitationToken ? <Field label={text("name")}><Input autoComplete="name" name="name" required /></Field> : null}
-              {!invitationToken ? <Field label={text("email")}><Input autoComplete="email" name="email" required type="email" /></Field> : null}
-              <Field label={text("password")}><Input autoComplete={setup || invitationToken ? "new-password" : "current-password"} minLength={setup || invitationToken ? 8 : 1} name="password" required type="password" /></Field>
-              {setup ? <Field label={text("company_name")}><Input autoComplete="organization" name="workspaceName" required /></Field> : null}
+              {resetting ? <>
+                <Field label={text("new_password")}><Input autoComplete="new-password" minLength={8} name="password" required type="password" /></Field>
+                <Field label={text("confirm_password")}><Input autoComplete="new-password" minLength={8} name="confirmPassword" required type="password" /></Field>
+              </> : forgetting ? <Field label={text("email")}><Input autoComplete="email" name="email" required type="email" /></Field> : <>
+                {setup || invitationToken ? <Field label={text("name")}><Input autoComplete="name" name="name" required /></Field> : null}
+                {!invitationToken ? <Field label={text("email")}><Input autoComplete="email" name="email" required type="email" /></Field> : null}
+                <Field label={text("password")}><Input autoComplete={setup || invitationToken ? "new-password" : "current-password"} minLength={setup || invitationToken ? 8 : 1} name="password" required type="password" /></Field>
+                {setup ? <Field label={text("company_name")}><Input autoComplete="organization" name="workspaceName" required /></Field> : null}
+              </>}
             </fieldset>
-            {error ?? sessionError ? <Alert tone="danger">{text((error ?? sessionError)!)}</Alert> : null}
-            <Button className="w-full" disabled={busy} type="submit" variant="primary">{text(busy ? "working" : invitationToken ? "invite_submit" : setup ? "setup_submit" : "sign_in")}</Button>
-          </form>
+            {error ?? (!resetting && !forgetting ? sessionError : null) ? <Alert tone="danger">{text((error ?? sessionError)!)}</Alert> : null}
+            {notice ? <Alert tone="success">{text(notice)}</Alert> : null}
+            <Button className="w-full" disabled={busy} type="submit" variant="primary">{text(busy ? "working" : resetting ? "reset_password_submit" : forgetting ? "forgot_password_submit" : invitationToken ? "invite_submit" : setup ? "setup_submit" : "sign_in")}</Button>
+          </form>}
           <div className="mt-6 border-t border-surface-border pt-4 text-center text-xs text-text-muted">
-            {invitationToken ? <Button disabled={busy} onClick={onCancelInvitation} size="sm" variant="ghost">{text("back_login")}</Button>
-              : setup ? <Button disabled={busy} onClick={() => { setSetup(false); setError(null); }} size="sm" variant="ghost">{text("back_login")}</Button>
-                : <><p>{text("initial_setup")}</p><Button disabled={busy} onClick={() => { setSetup(true); setError(null); }} size="sm" variant="ghost">{text("setup")}</Button></>}
+            {resetting ? <Button disabled={busy} onClick={onCancelReset} size="sm" variant="ghost">{text("back_sign_in")}</Button>
+              : invitationToken ? <Button disabled={busy} onClick={onCancelInvitation} size="sm" variant="ghost">{text("back_login")}</Button>
+                : setup ? <Button disabled={busy} onClick={() => { setSetup(false); setError(null); setNotice(null); }} size="sm" variant="ghost">{text("back_login")}</Button>
+                  : forgetting ? <Button disabled={busy} onClick={() => { setMode("signin"); setError(null); setNotice(null); }} size="sm" variant="ghost">{text("back_sign_in")}</Button>
+                    : <div className="space-y-2"><div><p>{text("initial_setup")}</p><Button disabled={busy} onClick={() => { setSetup(true); setError(null); setNotice(null); }} size="sm" variant="ghost">{text("setup")}</Button></div><Button disabled={busy} onClick={() => { setMode("forgot"); setError(null); setNotice(null); }} size="sm" variant="ghost">{text("forgot_password")}</Button></div>}
           </div>
         </section>
       </main>

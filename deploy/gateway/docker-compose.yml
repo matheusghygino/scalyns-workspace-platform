@@ -18,7 +18,7 @@ services:
       - scalyns_gateway_internal
 
   scalyns_mcp_gateway:
-    image: matheushygino/scalyns-mcp-gateway:v0.4.2
+    image: matheushygino/scalyns-mcp-gateway:v0.6.0
     container_name: scalyns_mcp_gateway
     restart: unless-stopped
     depends_on:
@@ -35,6 +35,7 @@ services:
       GATEWAY_CHATGPT_CLIENT_ID: ${GATEWAY_CHATGPT_CLIENT_ID:?GATEWAY_CHATGPT_CLIENT_ID is required}
       GATEWAY_CHATGPT_CLIENT_NAME: ${GATEWAY_CHATGPT_CLIENT_NAME:-ChatGPT}
       GATEWAY_CHATGPT_REDIRECT_URIS: ${GATEWAY_CHATGPT_REDIRECT_URIS:?GATEWAY_CHATGPT_REDIRECT_URIS is required}
+      GATEWAY_CLIENTS_JSON: '${GATEWAY_CLIENTS_JSON:-[]}'
       GATEWAY_ALLOWED_SCOPES: '${GATEWAY_ALLOWED_SCOPES:-}'
       GATEWAY_TENANTS_JSON: '${GATEWAY_TENANTS_JSON:-[]}'
       GATEWAY_ACCESS_TOKEN_TTL_SECONDS: ${GATEWAY_ACCESS_TOKEN_TTL_SECONDS:-900}

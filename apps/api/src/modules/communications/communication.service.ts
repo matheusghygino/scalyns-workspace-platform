@@ -1,5 +1,5 @@
-import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
-import { communicationCalls, communicationChannels, communicationConversationParticipants, communicationConversations, communicationEvents, communicationIdentities, communicationMessages, connectorConfigs, contactEmails, contactPhones, contacts, leadContactLinks, leads, organizationPhones, organizations, pipelineStages, pipelines, pool, type db } from "@scalyns/db";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { communicationCalls, communicationChannels, communicationConversationParticipants, communicationConversations, communicationEvents, communicationIdentities, communicationMessages, connectorConfigs, contactEmails, contactPhones, contacts, leadContactLinks, leads, organizationPhones, organizations, pool, type db } from "@scalyns/db";
 
 import { encryptSecret } from "../../shared/crypto/secrets.js";
 import { badRequest, conflict, notFound } from "../../shared/http/errors.js";
@@ -24,7 +24,7 @@ import { inboxCursorScope, readInboxCursor, writeInboxCursor } from "./communica
 import { reconcileCustomerLifecycle, resolveLifecycleActor } from "../lifecycle/lifecycle.service.js";
 
 type Actor = { membershipId: string; userId: string; workspaceId: string };
-type QuoAutomationConfig = { createContact: boolean; createLeadForNewContact: boolean; pipelineId?: string; stageId?: string };
+type QuoAutomationConfig = { createContact: boolean };
 type QuoSyncCounts = { calls: number; channels: number; conversations: number; crmContacts: number; crmLeads: number; identities: number; messages: number; participants: number; conversationPages: number; messagePages: number; callPages: number };
 export type QuoSyncSummary = QuoSyncCounts & { diagnostics: QuoDiagnostic[]; warnings: QuoSyncWarning[]; contactsHasMore: boolean; hasMore: boolean; incomplete: boolean; freshness: QuoSyncFreshness };
 
@@ -342,10 +342,6 @@ async function runQuoCommunications(database: typeof db, input: SyncCommunicatio
         const messageAssociation = await findPhoneAssociation(database, actor.workspaceId, conversationPhonesForMessage(message).filter((phone) => !phonesOverlap([phone], internalPhones)));
         await persist((database) => upsertQuoMessage(database, { association: mergeAssociation(targetConversation, messageAssociation), channelId: targetConversation.channelId!, configId: config.id, conversationId: targetConversation.id, message, workspaceId: actor.workspaceId, historical }));
         await syncParticipants(targetConversation.id, quoMessageParticipants(message));
-        if (message.direction === "incoming" && !historical) {
-          const contactId = mergeAssociation(targetConversation, messageAssociation).contactId;
-          if (contactId) await persist((database) => qualifyQuoInboundOpportunity(database, { automation, contactId, membershipId: actor.membershipId, workspaceId: actor.workspaceId, occurredAt: parseDate(message.createdAt) ?? new Date() }));
-        }
         if (!seenMessages.has(message.id)) { counts.messages++; seenMessages.add(message.id); }
     },
     call: async (row, call) => {
@@ -520,44 +516,6 @@ async function ensureQuoIdentityCrmLink(database: typeof db, input: { automation
   for (const [index, email] of input.identity.emails.entries()) await database.insert(contactEmails).values({ contactId: contact.id, isPrimary: index === 0, label: "Quo", email }).onConflictDoNothing();
   association = { contactId: contact.id, organizationId: contact.organizationId ?? undefined };
   return { association, crmContactCreated, crmLeadCreated: false };
-}
-
-/** A real inbound interaction may qualify a directory contact into a Sales opportunity, backdated to the interaction. */
-async function qualifyQuoInboundOpportunity(database: typeof db, input: { automation: QuoAutomationConfig; contactId: string; membershipId: string; occurredAt: Date; workspaceId: string }) {
-  if (!input.automation.createLeadForNewContact) return;
-  const linkedLeadIds = (await database.select({ leadId: leadContactLinks.leadId }).from(leadContactLinks).where(eq(leadContactLinks.contactId, input.contactId))).map((link) => link.leadId);
-  const existing = await database.select({ id: leads.id }).from(leads).where(and(
-    eq(leads.workspaceId, input.workspaceId),
-    isNull(leads.archivedAt),
-    or(eq(leads.primaryContactId, input.contactId), linkedLeadIds.length ? inArray(leads.id, linkedLeadIds) : undefined),
-  )).limit(1);
-  if (existing.length) return;
-  const target = await resolveQuoLeadTarget(database, input.workspaceId, input.automation);
-  if (!target) return;
-  const [contact] = await database.select().from(contacts).where(and(eq(contacts.id, input.contactId), eq(contacts.workspaceId, input.workspaceId), isNull(contacts.archivedAt))).limit(1);
-  const title = contact ? contactName(contact) : "Quo lead";
-  const [lead] = await database.insert(leads).values({
-    createdByMembershipId: input.membershipId,
-    createdAt: input.occurredAt,
-    acquiredAt: input.occurredAt, acquisitionDateSource: "quo_first_inbound",
-    primaryContactId: input.contactId,
-    pipelineId: target.pipelineId,
-    source: "Quo",
-    stageId: target.stageId,
-    status: "open",
-    title,
-    workspaceId: input.workspaceId,
-  }).returning();
-  if (lead) await database.insert(leadContactLinks).values({ contactId: input.contactId, leadId: lead.id, role: "primary" }).onConflictDoNothing();
-}
-
-async function resolveQuoLeadTarget(database: typeof db, workspaceId: string, automation: QuoAutomationConfig) {
-  const [configuredPipeline] = automation.pipelineId ? await database.select().from(pipelines).where(and(eq(pipelines.id, automation.pipelineId), eq(pipelines.workspaceId, workspaceId), isNull(pipelines.archivedAt))).limit(1) : [];
-  const [pipeline] = configuredPipeline ? [configuredPipeline] : await database.select().from(pipelines).where(and(eq(pipelines.workspaceId, workspaceId), eq(pipelines.isDefault, true), isNull(pipelines.archivedAt))).orderBy(asc(pipelines.createdAt)).limit(1);
-  if (!pipeline) return null;
-  const [configuredStage] = automation.stageId ? await database.select().from(pipelineStages).where(and(eq(pipelineStages.id, automation.stageId), eq(pipelineStages.pipelineId, pipeline.id), eq(pipelineStages.workspaceId, workspaceId), isNull(pipelineStages.archivedAt))).limit(1) : [];
-  const [stage] = configuredStage ? [configuredStage] : await database.select().from(pipelineStages).where(and(eq(pipelineStages.pipelineId, pipeline.id), eq(pipelineStages.workspaceId, workspaceId), eq(pipelineStages.type, "open"), isNull(pipelineStages.archivedAt))).orderBy(asc(pipelineStages.order)).limit(1);
-  return stage ? { pipelineId: pipeline.id, stageId: stage.id } : null;
 }
 
 async function upsertQuoConversationParticipants(database: typeof db, input: { configId: string; conversationId: string; participants: Array<{ phone?: string; name?: string; raw?: Record<string, unknown>; externalId?: string }>; workspaceId: string; internalPhones: Array<string | null | undefined>; automation: QuoAutomationConfig; membershipId: string }) {
@@ -878,9 +836,6 @@ function quoAutomationConfig(config: Record<string, unknown>): QuoAutomationConf
   const automation = objectValue(objectValue(config.quo).automation);
   return {
     createContact: automation.createContact === true,
-    createLeadForNewContact: automation.createLeadForNewContact === true,
-    pipelineId: stringValue(automation.pipelineId),
-    stageId: stringValue(automation.stageId),
   };
 }
 

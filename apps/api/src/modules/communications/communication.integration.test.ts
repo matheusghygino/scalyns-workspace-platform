@@ -499,7 +499,7 @@ test("Quo contacts: documented payloads, persisted conversations, enrichment and
       await json(await processing); client.scenario.wait = undefined; await sync(client);
     });
 
-    await suite.test("directory import enriches contacts only; a real inbound interaction qualifies a backdated Sales opportunity", async () => {
+    await suite.test("directory import and inbound Quo messages preserve contacts without creating Sales opportunities", async () => {
       const client = await makeClient(true);
       await json(await http(client, `/connectors/configs/${client.connectionId}`, "PATCH", { config: { quo: { autoSync: false, automation: { createContact: true, createLeadForNewContact: true } } } }));
       // Contacts only, no conversations/messages: the directory must not fabricate a Sales lead.
@@ -507,14 +507,11 @@ test("Quo contacts: documented payloads, persisted conversations, enrichment and
       await sync(client);
       assert.equal((await db.select().from(contacts).where(eq(contacts.workspaceId, client.workspaceId))).length, 1);
       assert.equal((await db.select().from(leads).where(eq(leads.workspaceId, client.workspaceId))).length, 0);
-      // A real inbound message qualifies the contact into Sales, backdated to the interaction time.
-      const before = Date.now(); client.scenario.conversations = true;
+      // A real inbound message is evidence for reconciliation, not automatic lead creation.
+      client.scenario.conversations = true;
       await sync(client);
       const created = await db.select().from(leads).where(eq(leads.workspaceId, client.workspaceId));
-      assert.equal(created.length, 1);
-      assert.equal(created[0]!.source, "Quo"); assert.equal(created[0]!.status, "open");
-      assert.ok(created[0]!.createdAt.getTime() <= before);
-      assert.equal(created[0]!.title, "Amelia Ng");
+      assert.equal(created.length, 0);
     });
 
     await suite.test("SMS campaign failures persist sanitized Quo diagnostics, retry only failed recipients and block oversized tracked content", async () => {

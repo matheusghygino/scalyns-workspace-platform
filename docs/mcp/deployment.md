@@ -134,22 +134,28 @@ Both responses must advertise `openid` plus the CRM/ERP read and write scopes. T
 
 ## Published images
 
-The central executor release is published on Docker Hub:
+The current multi-client release is published on Docker Hub:
 
 | Component | Tag | Digest |
 |---|---|---|
-| API/worker | `matheushygino/scalyns-api:v1.14.0-rc.4` | `sha256:b2821b577f41132087960a2a43c581a6497c239b20ceb0d23ea318dc62a69464` |
-| Gateway | `matheushygino/scalyns-mcp-gateway:v0.2.0` | `sha256:6797c025a65db0048f5662431adb3f9479e509269039de49395ac525637ff154` |
-| Legacy MCP | `matheushygino/scalyns-mcp-server:v0.3.2` | `sha256:cb65439cc8df9d9b4df1dbe1506625579e12884b74dac96fdb6650521aa9cd54` |
+| API/worker | `matheushygino/scalyns-api:v1.17.0-rc.6` | `sha256:3f0904decd73774c47a974097d1b3f0350738dc340d519f376b596e3906a6058` |
+| Gateway | `matheushygino/scalyns-mcp-gateway:v0.6.0` | `sha256:763e610df55dd59863140c17c48044db0266d3d56fce03cce31eee56f95871ee` |
+| MCP server (standalone/proxy) | `matheushygino/scalyns-mcp-server:v0.6.2` | `sha256:9a885ed15468a7a55fbb48ec597d3c7b7c77039848261b3b5670bbf4966ced9d` |
 
-API `v1.14.0-rc.4` adds the separately scoped executor client list required by direct tenants. Gateway `v0.2.0` adds direct execution while retaining proxy mode for rollback.
+API `v1.17.0-rc.6` adds the activity MCP contract fields (`createdAt`,
+`updatedAt`, `ownerMembershipId`, safe owner identity) plus the 64 KB assistant
+tool input limit and the current catalog. Gateway `v0.6.0` adds multi-client OAuth
+(ChatGPT + n8n) while retaining direct execution and proxy mode for rollback. See
+[activity-contract-v1.17.0-rc.6.md](../releases/activity-contract-v1.17.0-rc.6.md)
+and [mcp-gateway-v0.6.0.md](../releases/mcp-gateway-v0.6.0.md).
 
 ## Building the images
 
 ```powershell
 pnpm --filter @scalyns/mcp-gateway build
-docker build -f Dockerfile.mcp-gateway.prod -t matheushygino/scalyns-mcp-gateway:v0.2.0 .
-docker build -f Dockerfile.api.prod -t matheushygino/scalyns-api:v1.14.0-rc.4 .
+docker build -f Dockerfile.mcp-gateway.prod -t matheushygino/scalyns-mcp-gateway:v0.6.0 .
+docker build -f Dockerfile.api.prod -t matheushygino/scalyns-api:v1.17.0-rc.6 .
+docker build -f Dockerfile.mcp.prod -t matheushygino/scalyns-mcp-server:v0.6.2 .
 node scripts/test-assistant-images.mjs
 node scripts/test-integration-images.mjs
 ```

@@ -45,6 +45,7 @@ for (const [app, name, dockerfile, requireRc] of definitions) {
   const tag = `matheushygino/${name}:v${version}`;
   console.log(`${exportOnly ? "Exporting existing" : "Building"} ${tag} for linux/amd64`);
   if (!exportOnly) execFileSync("docker", ["build", "--platform", "linux/amd64", "--file", dockerfile, "--tag", tag,
+    "--build-arg", `APP_VERSION=${version}`, "--build-arg", `GIT_SHA=${revision}`, "--build-arg", `BUILD_TIME=${created}`,
     "--label", `org.opencontainers.image.version=${version}`, "--label", `org.opencontainers.image.created=${created}`,
     "--label", `org.opencontainers.image.revision=${revision}`, "--label", `io.scalyns.source-state=${dirty ? "working-tree" : "clean"}`,
     "--label", "io.scalyns.integration-increment=workspace-assistant-actions-0.2", "."], { cwd: root, stdio: "inherit" });

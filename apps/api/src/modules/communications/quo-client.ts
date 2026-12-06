@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { QuoDiagnostic, QuoSyncWarning } from "@scalyns/api-contracts";
 import { ApiError } from "../../shared/http/errors.js";
 import { createLogger, type Logger } from "../../shared/logger.js";
@@ -80,6 +80,26 @@ export function isQuoGlobalFailure(error: QuoRequestError): boolean {
 }
 
 export function isQuoE164(value: string): boolean { return /^\+[1-9]\d{1,14}$/.test(value); }
+
+/** Verify Standard Webhooks v1 deliveries before their payload is parsed or queued. */
+export function verifyQuoWebhookSignature(input: { rawBody: string; webhookId?: string; timestamp?: string; signature?: string; secret?: string; now?: number }): boolean {
+  if (!input.webhookId || !input.timestamp || !input.signature || !input.secret) return false;
+  const timestamp = Number(input.timestamp);
+  if (!Number.isFinite(timestamp) || Math.abs((input.now ?? Date.now()) - timestamp * 1000) > 5 * 60_000) return false;
+  const signed = `${input.webhookId}.${input.timestamp}.${input.rawBody}`;
+  const configured = input.secret.replace(/^whsec_/, "");
+  const keys = [Buffer.from(input.secret), Buffer.from(configured, "base64")].filter((key, index, all) => key.length > 0 && all.findIndex((candidate) => candidate.equals(key)) === index);
+  const signatures = input.signature.split(/\s+/).flatMap((entry) => {
+    const [version, value] = entry.split(",", 2);
+    return version === "v1" && value ? [value] : [];
+  });
+  return keys.some((key) => signatures.some((signature) => {
+    const expected = createHmac("sha256", key).update(signed).digest("base64");
+    const actual = Buffer.from(signature);
+    const wanted = Buffer.from(expected);
+    return actual.length === wanted.length && timingSafeEqual(actual, wanted);
+  }));
+}
 
 export async function quoRequest<T>(apiKey: string, path: string, init: RequestInit = {}, context: QuoRequestContext = {}): Promise<T> {
   const endpoint = path.split("?")[0]!;

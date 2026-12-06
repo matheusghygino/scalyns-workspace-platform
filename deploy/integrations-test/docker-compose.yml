@@ -14,7 +14,7 @@ services:
       timeout: 3s
       retries: 30
   api:
-    image: ${SCALYNS_API_TEST_IMAGE:-matheushygino/scalyns-api:v1.16.0-rc.4}
+    image: ${SCALYNS_API_TEST_IMAGE:-matheushygino/scalyns-api:v1.17.0-rc.6}
     depends_on:
       postgres:
         condition: service_healthy
@@ -42,7 +42,7 @@ services:
       JOBBER_SYNC_INTERVAL_MINUTES: 15
     command: sh -c "pnpm --filter @scalyns/db db:migrate && pnpm --filter @scalyns/db db:seed && pnpm --filter @scalyns/api start"
   worker:
-    image: ${SCALYNS_API_TEST_IMAGE:-matheushygino/scalyns-api:v1.16.0-rc.4}
+    image: ${SCALYNS_API_TEST_IMAGE:-matheushygino/scalyns-api:v1.17.0-rc.6}
     depends_on:
       - api
     environment:
@@ -55,7 +55,7 @@ services:
     command: pnpm --filter @scalyns/worker start
     restart: unless-stopped
   crm:
-    image: ${SCALYNS_CRM_TEST_IMAGE:-matheushygino/scalyns-crm-web:v1.16.0-rc.4}
+    image: ${SCALYNS_CRM_TEST_IMAGE:-matheushygino/scalyns-crm-web:v1.16.0-rc.9}
     depends_on:
       - api
     ports:
@@ -64,7 +64,7 @@ services:
       SCALYNS_API_URL: http://localhost:${TEST_API_PORT:-4300}
       SCALYNS_PLATFORM_URL: http://localhost:${TEST_WORKSPACE_PORT:-3300}
   workspace:
-    image: ${SCALYNS_WORKSPACE_TEST_IMAGE:-matheushygino/scalyns-platform-web:v1.10.0-rc.2}
+    image: ${SCALYNS_WORKSPACE_TEST_IMAGE:-matheushygino/scalyns-platform-web:v1.10.0-rc.3}
     depends_on:
       - api
     ports:
@@ -75,7 +75,7 @@ services:
       SCALYNS_ERP_URL: http://localhost:${TEST_ERP_PORT:-3302}
       SCALYNS_PLATFORM_URL: http://localhost:${TEST_WORKSPACE_PORT:-3300}
   erp:
-    image: ${SCALYNS_ERP_TEST_IMAGE:-matheushygino/scalyns-erp-web:v1.16.0-rc.4}
+    image: ${SCALYNS_ERP_TEST_IMAGE:-matheushygino/scalyns-erp-web:v1.16.0-rc.5}
     depends_on:
       - api
     ports:

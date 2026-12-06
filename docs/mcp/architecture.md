@@ -4,10 +4,10 @@ This document describes the current `apps/mcp-server` implementation. It is inte
 
 ## Deployment model
 
-The public ChatGPT app uses **one central MCP executor** in `apps/mcp-gateway`:
+The public ChatGPT app and n8n use **one central MCP executor** in `apps/mcp-gateway`:
 
 ```text
-ChatGPT
+ChatGPT or n8n (HTTP Streamable)
   -> gateway executor
   -> tenant API authorization server and assistant facade
   -> that tenant's CRM/ERP database
@@ -27,8 +27,10 @@ The standalone `apps/mcp-server` service remains supported for private connector
 | `src/auth/token-exchange.ts` | Exchanges the external bearer for a short-lived delegated token with the API audience and only the scopes required by the selected tool. |
 | `src/auth/metadata.ts` | Builds the protected-resource and authorization metadata exposed to MCP clients. |
 | `src/adapters/workspace-api-adapter.ts` | The only HTTP adapter used by tools. It calls `/assistant-query/:tool` or `/assistant-command/:tool`, validates the bounded result schema, maps remote errors and correlates requests. |
-| `src/tools/tool-registry.ts` | Reuses the shared assistant contracts and registers 31 read tools, 10 low-risk direct writes and 31 confirmed CRM tools. The registry does not know about HTTP or OAuth. |
-| `src/transport/http-handler.ts` | Wires auth, tools, metadata, health/ready and the MCP SDK. Adds origin checks, deadlines, structured tool logs and safe error responses. |
+| `src/tools/tool-registry.ts` | Reuses the shared assistant contracts and registers the read, low-risk direct-write and confirmed CRM tools. The reconciliation catalog adds overview, case, duplicate, log and timeline reads, maintenance and contact-only workflows. The registry does not know about HTTP or OAuth. |
+| `src/transport/http-handler.ts` | Wires auth, tools, metadata, health/ready and the MCP SDK. Adds origin checks, deadlines, structured tool logs, safe error details and contract compatibility checks. |
+| `src/contract.ts` | Shared catalog version/hash and safe API compatibility checks used by health/ready. |
+| `src/security/remote-errors.ts` | Maps API status/code/issue responses to structured MCP errors without exposing raw payloads. |
 | `src/transport/node-server.ts` | Creates the Node HTTP listener, host validation and server timeouts. |
 | `src/observability/logger.ts` | Structured logger abstraction. Tool logs exclude arguments and returned record data. |
 | `src/security/http.ts`, `src/security/remote-errors.ts` | Shared bounded HTTP helpers, signal composition and remote error mapping. |
@@ -62,7 +64,11 @@ POST /mcp (Bearer external token)
   -> bounded assistant result
 ```
 
-Writes are **never automatically retried** by the adapter. A transport-level retry can duplicate a note, activity or draft; the low-risk catalog reflects that limitation.
+Writes are **never automatically retried** by the adapter. Every direct write now carries a durable idempotency key: the caller may send `idempotency-key`, and otherwise the API derives a five-minute replay key from the tool, canonical input and actor. An identical retry returns the stored `actionId` and receipt instead of writing again. `crm_get_confirmed_action` can read both confirmed actions and direct-write receipts.
+
+## Reconciliation
+
+The native reconciliation engine is independent of MCP. MCP reads cases, evidence, logs, review queues, changes and the contact operational timeline; requests durable full/incremental scans; previews batches; updates configuration; prepares exact case versions and eligible batches; and reverts technically reversible effects. Every confirmed path revalidates workspace, connection, case version, policy mode, evidence and native permissions. See [../reconciliation/architecture.md](../reconciliation/architecture.md).
 
 ## Authorization boundary
 
@@ -82,12 +88,17 @@ The public authorization-server discovery is served by the API's custom `oauthDi
 
 ## Retry, deadline and readiness policy
 
+- Tool input requests are bounded to 64 KB (`assistantMcpMaxRequestBodyBytes`) at both the MCP transport and the API assistant routes; results remain bounded to 30 KB.
 - Default MCP request deadline: 10 seconds; override with `MCP_REQUEST_TIMEOUT_MS` between 1000 and 60000 ms.
 - Introspection uses the same bounded timeout and uses a dedicated API rate-limit bucket.
 - Read API calls: one retry for transient 5xx responses only.
 - Write API calls: no retry.
-- `/health` is a process liveness check.
-- `/ready` checks both the authorization issuer discovery and the API `/health` endpoint. It returns 503 if either is unavailable.
+- `/health` is a process liveness check and reports the MCP version, contract version and catalog hash.
+- `/ready` checks the authorization issuer discovery, the API `/health` endpoint and the API `/assistant-contract`. It returns 503 if the API contract version/hash or tool catalog differs from the MCP catalog.
+- Tool input validation happens in the registry after transport delivery, so errors include `tool`, `requestId`, safe `details` and a hint instead of a generic SDK validation string.
+- Gateway tenant refresh is serialized per connection with a PostgreSQL advisory lock. A transient tenant-token failure returns `503` and `Retry-After`; only a rejected grant returns the reconnect challenge.
+- Gateway refresh-token rotation consumes the old token atomically, so concurrent redemption cannot create two token families.
+- Path-prefixed OAuth issuers keep the selector form on the advertised authorization endpoint.
 
 ## Extension points
 

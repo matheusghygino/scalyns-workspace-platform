@@ -65,6 +65,17 @@ test("OAuth: PKCE, binding, rotation, revocation and current membership over rea
       assert.equal((await readOAuthAccessToken(f.db, f.env, delegated.access_token, f.config.apiResource)).grant.workspaceId, f.a);
       await assert.rejects(() => readOAuthAccessToken(f.db, f.env, tokens.access_token, f.config.apiResource));
     });
+    await suite.test("assistant tool routes accept n8n-sized inputs above 16 KB", async () => {
+      const tokens = await f.connect(owner, ["crm.contacts.read"]);
+      const exchanged = await f.token({ grant_type: "urn:ietf:params:oauth:grant-type:token-exchange", subject_token_type: "urn:ietf:params:oauth:token-type:access_token", subject_token: tokens.access_token, resource: f.config.apiResource, scope: "crm.contacts.read" }, true);
+      assert.equal(exchanged.status, 200, await exchanged.clone().text());
+      const delegated = await exchanged.json() as { access_token: string };
+      const body = JSON.stringify({ term: "acme", padding: "x".repeat(20_000) });
+      assert.ok(Buffer.byteLength(body) > 16_384);
+      const response = await fetch(`${f.base}/assistant-query/crm_search_contacts`, { method: "POST", headers: { authorization: `Bearer ${delegated.access_token}`, "content-type": "application/json" }, body });
+      assert.notEqual(response.status, 413, await response.clone().text());
+      assert.equal(response.status, 400, await response.clone().text());
+    });
     await suite.test("revocation and membership removal take effect before credential expiry", async () => {
       const tokens = await f.connect(owner);
       const connections = await f.request(owner, "/account/connections"); assert.equal(connections.status, 200);

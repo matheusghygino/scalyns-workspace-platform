@@ -433,7 +433,7 @@ export async function validateAutomationDefinition(database: typeof db, workspac
   }
   if (activating) {
     if (!value.steps.length) throw badRequest("automation_steps_required");
-    if (!["manual", "lead.created", "lead.moved", "lead.status_changed", "lead.field_changed", "activity.completed", "communication.inbound", "schedule.daily"].includes(value.trigger.type)) throw badRequest("automation_trigger_invalid");
+    if (!["manual", "lead.created", "lead.moved", "lead.stage_dwell", "lead.status_changed", "lead.field_changed", "activity.completed", "communication.inbound", "schedule.daily"].includes(value.trigger.type)) throw badRequest("automation_trigger_invalid");
   }
   return value;
 }

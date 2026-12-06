@@ -1,4 +1,4 @@
-﻿import { createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
@@ -21,7 +21,7 @@ import { findStageById } from "../pipelines/pipeline.repository.js";
 import { getSlackBotToken, listConnectedSlackInstalls, postSlackMessage } from "../slack/slack.service.js";
 import { cancelLeadSequenceEnrollment, enrollLeadInSequence } from "../marketing-sequences/marketing-sequence.service.js";
 import { automationDefinitionSchema, evaluateConditions, renderWorkflowText, type AutomationActionStep, type AutomationStep } from "./automation.definition.js";
-import { scheduleDueAutomations } from "./automation.schedule.js";
+import { scheduleDueAutomations, scheduleStageDwellAutomations } from "./automation.schedule.js";
 
 export const automationLeaseMs = 120_000;
 export type AutomationRunRow = typeof automationRuns.$inferSelect;
@@ -77,6 +77,7 @@ async function finishAutomationRun(database: typeof db, claimed: ClaimedAutomati
 
 export async function runAutomationJobs(database: typeof db, env: ApiEnv, logger: Logger, limit = 5) {
   await scheduleDueAutomations(database).catch((error) => logger.error(`Automation scheduler failed: ${safeCode(error)}`));
+  await scheduleStageDwellAutomations(database).catch((error) => logger.error(`Stage dwell scheduler failed: ${safeCode(error)}`));
   let processed = 0;
   for (let index = 0; index < limit; index++) {
     const claimed = await claimAutomationRun(database);

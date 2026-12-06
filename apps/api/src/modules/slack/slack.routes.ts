@@ -1,19 +1,21 @@
-import { connectorConfigs, leads, pipelineStages, workspaceMemberships, type db } from "@scalyns/db";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { connectorConfigs, pipelineStages, workspaceMemberships, type db } from "@scalyns/db";
+import { and, asc, eq, isNull } from "drizzle-orm";
 
 import { requirePermission } from "../../shared/http/middleware.js";
 import { readJson, readRawBody, type Router } from "../../shared/http/router.js";
 import { badRequest, forbidden } from "../../shared/http/errors.js";
 import { createAuditLog } from "../audit/audit.repository.js";
 import { getConnectorConfig, readSlackSigningSecret } from "../connectors/connector.service.js";
-import { createContact, listContacts } from "../contacts/contacts.service.js";
-import { createLead } from "../pipelines/pipeline.service.js";
 import { parseSlackLeadFields } from "./slack.parser.js";
 import { getSlackBotToken, listSlackChannels, findSlackInstallByTeam, postSlackMessage, verifySlackSignature } from "./slack.service.js";
 import { assertIntegrationUse } from "../integrations/integration.policy.js";
+import { recordReconciliationEvent } from "../reconciliation/reconciliation.events.js";
+import { ensureReconciliationConfig } from "../reconciliation/reconciliation.service.js";
 
 interface SlackEventPayload {
   challenge?: string;
+  event_id?: string;
+  event_time?: number;
   event?: {
     bot_id?: string;
     channel?: string;
@@ -109,62 +111,44 @@ export function registerSlackRoutes(router: Router): void {
     });
     const stageId = inboundConfig.stageId ?? await resolveFirstOpenStage(context.db, install.config.workspaceId, inboundConfig.pipelineId);
     const mapped = buildSlackLeadInput(parsed.values, event.text);
-    const contactId = await findOrCreateSlackContact(context.db, {
-      actor,
-      contact: mapped.contact,
-      slack: { channel: event.channel, messageTs: event.ts, teamId: payload.team_id, user: event.user },
+    await ensureReconciliationConfig(context.db, install.config.workspaceId);
+    const externalEventId = payload.event_id ?? `slack:${payload.team_id}:${event.channel}:${event.ts ?? event.text}`;
+    const occurredAt = payload.event_time ? new Date(payload.event_time * 1000) : new Date();
+    const receipt = await recordReconciliationEvent(context.db, {
       workspaceId: install.config.workspaceId,
-    });
-    const existingLeadId = event.ts ? await findLeadBySlackMessage(context.db, install.config.workspaceId, event.ts) : null;
-    if (existingLeadId) return { leadId: existingLeadId, ok: true, duplicate: true };
-
-    const created = await createLead(context.db, {
-      contactLinks: contactId ? [{ contactId, role: "primary" }] : [],
-      customFields: {
-        ...mapped.lead.customFields,
-        slackChannelId: event.channel,
-        slackMessageTs: event.ts,
-        slackTeamId: payload.team_id,
-        slackUserId: event.user,
-        slackRawFields: parsed.fields,
+      connectorConfigId: install.config.id,
+      provider: "slack",
+      externalEventId,
+      eventType: "slack.inbound_message",
+      entityType: "communication",
+      externalEntityId: event.ts ?? externalEventId,
+      sourceVersion: event.ts ?? null,
+      occurredAt,
+      payload: {
+        teamId: payload.team_id,
+        channelId: event.channel,
+        messageTs: event.ts,
+        userId: event.user,
+        text: event.text,
+        rawFields: parsed.fields,
+        contact: mapped.contact,
+        lead: mapped.lead,
+        pipelineId: inboundConfig.pipelineId,
+        stageId,
+        ownerMembershipId: actor.membershipId,
+        sendConfirmation: inboundConfig.sendConfirmation,
       },
-      description: mapped.lead.description || `Created from Slack.\n\nOriginal message:\n${event.text}`,
-      pipelineId: inboundConfig.pipelineId,
-      primaryContactId: contactId,
-      source: mapped.lead.source || "Slack",
-      stageId,
-      tags: ["source:slack", ...mapped.lead.tags],
-      title: mapped.lead.title || mapped.contact.fullName || "Slack lead",
-      valueAmount: mapped.lead.valueAmount,
-      valueCurrency: mapped.lead.valueCurrency,
-    }, actor);
-
+    });
     await createAuditLog(context.db, {
-      action: "slack.lead_created",
+      action: receipt.duplicate ? "slack.event_duplicate" : "slack.event_queued",
       actorMembershipId: actor.membershipId,
       actorUserId: actor.userId,
-      metadata: { channel: event.channel, messageTs: event.ts, teamId: payload.team_id, user: event.user },
-      resourceId: created.lead.id,
-      resourceType: "lead",
+      metadata: { channel: event.channel, messageTs: event.ts, teamId: payload.team_id, user: event.user, eventId: externalEventId, duplicate: receipt.duplicate },
+      resourceId: receipt.event.id,
+      resourceType: "reconciliation_event",
       workspaceId: install.config.workspaceId,
     });
-
-    if (inboundConfig.sendConfirmation && event.channel) {
-      const token = await getSlackBotToken(context.db, install.config.id, context.env.secretsEncryptionKey);
-      await postSlackMessage({ channelId: event.channel, text: `Lead criado no Scalyns CRM: ${created.lead.title}`, token }).catch((error) =>
-        createAuditLog(context.db, {
-          action: "slack.lead_created_confirmation_failed",
-          actorMembershipId: actor.membershipId,
-          actorUserId: actor.userId,
-          metadata: { error: error instanceof Error ? error.message : "slack_confirmation_failed", leadId: created.lead.id },
-          resourceId: created.lead.id,
-          resourceType: "lead",
-          workspaceId: install.config.workspaceId,
-        }),
-      );
-    }
-
-    return { leadId: created.lead.id, ok: true };
+    return { ok: true, queued: true, duplicate: receipt.duplicate, eventId: receipt.event.id };
   });
 }
 
@@ -193,15 +177,6 @@ async function verifySlackEventSignature(database: typeof db, input: { rawBody: 
   if (lastError) throw lastError;
   verifySlackSignature({ rawBody: input.rawBody, signature: input.signature, signingSecret: undefined, timestamp: input.timestamp });
   throw forbidden("slack_signature_required");
-}
-
-async function findLeadBySlackMessage(database: typeof db, workspaceId: string, messageTs: string) {
-  const [existing] = await database
-    .select({ id: leads.id })
-    .from(leads)
-    .where(and(eq(leads.workspaceId, workspaceId), isNull(leads.archivedAt), sql`${leads.customFields}->>'slackMessageTs' = ${messageTs}`))
-    .limit(1);
-  return existing?.id ?? null;
 }
 
 async function resolveSlackActor(database: typeof db, input: { defaultOwnerMembershipId?: string; workspaceId: string }) {
@@ -233,47 +208,6 @@ async function resolveFirstOpenStage(database: typeof db, workspaceId: string, p
     .limit(1);
   if (!stage) throw badRequest("slack_sales_stage_not_found");
   return stage.id;
-}
-
-async function findOrCreateSlackContact(
-  database: typeof db,
-  input: {
-    actor: { membershipId: string; userId: string; workspaceId: string };
-    contact: SlackContactInput;
-    slack: { channel?: string; messageTs?: string; teamId?: string; user?: string };
-    workspaceId: string;
-  },
-) {
-  const contact = input.contact;
-  const hasAddress = Boolean(contact.address.street || contact.address.city || contact.address.state || contact.address.country || contact.address.postalCode);
-  if (!contact.fullName || (!contact.email && !contact.phone && !hasAddress)) return undefined;
-
-  const existingId = await findExistingSlackContact(database, input.actor, contact);
-  if (existingId) return existingId;
-
-  const created = await createContact(database, {
-    addresses: hasAddress ? [{ ...contact.address, isPrimary: true, label: "slack" }] : [],
-    customFields: {
-      ...contact.customFields,
-      slackChannelId: input.slack.channel,
-      slackMessageTs: input.slack.messageTs,
-      slackTeamId: input.slack.teamId,
-      slackUserId: input.slack.user,
-    },
-    emails: contact.email ? [{ email: contact.email, isPrimary: true, label: "slack" }] : [],
-    firstName: splitName(contact.fullName).firstName,
-    forced: true,
-    fullName: contact.fullName,
-    lastName: splitName(contact.fullName).lastName,
-    phones: contact.phone ? [{ isPrimary: true, label: "slack", phone: contact.phone }] : [],
-    primaryEmail: contact.email || undefined,
-    primaryPhone: contact.phone || undefined,
-    tags: ["source:slack"],
-    type: "person",
-  }, input.actor);
-  const createdContact = "contact" in created ? created.contact : undefined;
-  if (!createdContact) throw badRequest("slack_contact_create_failed");
-  return createdContact.id;
 }
 
 interface SlackContactInput {
@@ -313,28 +247,8 @@ function buildSlackLeadInput(values: Record<string, string>, originalText: strin
   return { contact, lead };
 }
 
-async function findExistingSlackContact(database: typeof db, actor: { membershipId: string; workspaceId: string }, contact: SlackContactInput) {
-  const searches = [contact.email, contact.phone, contact.fullName].filter((value): value is string => Boolean(value));
-  for (const search of searches) {
-    const matches = await listContacts(database, { filters: { limit: 25, page: 1, search, type: "person" }, membershipId: actor.membershipId, scope: "workspace", workspaceId: actor.workspaceId });
-    const existing = matches.find((item) => {
-      if (contact.email && item.contact.primaryEmail?.toLowerCase() === contact.email.toLowerCase()) return true;
-      if (contact.phone && normalizePhone(item.contact.primaryPhone) === normalizePhone(contact.phone)) return true;
-      if (contact.fullName && normalizeText(item.contact.fullName) === normalizeText(contact.fullName)) return true;
-      return false;
-    });
-    if (existing) return existing.contact.id;
-  }
-  return undefined;
-}
-
 function splitSlackList(value: string) {
   return value.split(/[;,|]/).map((item) => item.trim()).filter(Boolean);
-}
-
-function splitName(value?: string) {
-  const parts = (value ?? "").trim().split(/\s+/).filter(Boolean);
-  return { firstName: parts[0] || undefined, lastName: parts.slice(1).join(" ") || undefined };
 }
 
 function normalizeEmail(value: string) {
@@ -344,12 +258,4 @@ function normalizeEmail(value: string) {
 
 function normalizeSlackText(value: string) {
   return value.trim().replace(/<mailto:([^|>]+)\|([^>]+)>/gi, "$2").replace(/<tel:([^|>]+)\|([^>]+)>/gi, "$2").replace(/<[^|>]+\|([^>]+)>/g, "$1").trim();
-}
-
-function normalizePhone(value?: string | null) {
-  return (value ?? "").replace(/\D/g, "");
-}
-
-function normalizeText(value?: string | null) {
-  return (value ?? "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
 }

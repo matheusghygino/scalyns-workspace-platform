@@ -85,3 +85,12 @@ export const enrollmentImportSchema = z.object({
   enteredAt: z.string().datetime({ offset: true }).optional(),
   dryRun: z.boolean().default(true),
 }).strict();
+
+export const fromStageBulkSchema = z.object({
+  dryRun: z.boolean().default(true),
+  limit: z.number().int().min(1).max(200).default(200),
+  sourcePipelineId: uuid,
+  sourceStageId: uuid,
+  targetPipelineId: uuid,
+  targetStageId: uuid,
+}).strict();

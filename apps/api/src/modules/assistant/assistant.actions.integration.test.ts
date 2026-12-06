@@ -141,6 +141,17 @@ test("assistant actions: prepare, confirm, discard, permissions and drafts", { s
       const flow = (await db.select().from(s.automationFlows).where(eq(s.automationFlows.name, "Synthetic full automation")))[0]!;
       assert.equal(flow.status, "draft"); assert.equal(flow.triggerType, "lead.status_changed"); assert.equal((flow.definition as { steps: unknown[] }).steps.length, 3);
     });
+    await suite.test("the concise automation input supports stage dwell", async () => {
+      const action = await prepare("crm_prepare_automation_draft", {
+        actions: [{ type: "create_note", body: "Dwell threshold reached" }],
+        name: "Synthetic stage dwell automation",
+        trigger: { type: "lead.stage_dwell", pipelineId: pipeline.id, stageId: stage.id, days: 60 },
+      });
+      assert.equal((await apply(owner, action.id, action.version)).response.status, 200);
+      const flow = (await db.select().from(s.automationFlows).where(eq(s.automationFlows.name, "Synthetic stage dwell automation")))[0]!;
+      assert.equal(flow.triggerType, "lead.stage_dwell");
+      assert.deepEqual((flow.definition as { trigger: unknown }).trigger, { type: "lead.stage_dwell", pipelineId: pipeline.id, stageId: stage.id, days: 60 });
+    });
     await suite.test("email template creation sanitizes HTML and stays a draft", async () => {
       const action = await prepare("crm_prepare_email_template_create", {
         name: "Synthetic safe template",
@@ -180,11 +191,13 @@ test("assistant actions: prepare, confirm, discard, permissions and drafts", { s
       const activate = await prepare("crm_prepare_marketing_sequence_activate", { sequenceId: sequence.id });
       assert.equal((await apply(owner, activate.id, activate.version)).response.status, 200);
       const automation = await prepare("crm_prepare_automation_draft", {
-        definition: { version: 2, trigger: { type: "manual" }, steps: [{ id: "enroll", type: "enroll_in_sequence", config: { sequenceId: sequence.id } }] },
+        actions: [{ type: "enroll_in_sequence", sequenceId: sequence.id }],
         name: "Synthetic sequence enrollment automation",
+        trigger: { type: "lead.moved", pipelineId: pipeline.id, stageId: stage.id },
       });
       assert.equal((await apply(owner, automation.id, automation.version)).response.status, 200);
       const flow = (await db.select().from(s.automationFlows).where(eq(s.automationFlows.name, "Synthetic sequence enrollment automation")))[0]!;
+      assert.equal(flow.triggerType, "lead.moved");
       assert.equal((flow.definition as { steps: Array<{ type: string }> }).steps[0]!.type, "enroll_in_sequence");
     });
     await suite.test("ERP quote draft calculates totals on the server", async () => {

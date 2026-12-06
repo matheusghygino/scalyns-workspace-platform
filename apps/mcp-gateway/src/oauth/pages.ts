@@ -1,13 +1,14 @@
 import { escapeHtml } from "../http.js";
 
-export function connectPage(input: { requestId: string; tenantCode?: string; error?: string; title?: string }): string {
+export function connectPage(input: { actionPath?: string; requestId: string; clientName: string; tenantCode?: string; error?: string; title?: string }): string {
   const error = input.error ? `<p class="error">${escapeHtml(input.error)}</p>` : "";
+  const clientName = escapeHtml(input.clientName);
   return `<!doctype html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Conectar Scalyns ao ChatGPT</title>
+  <title>Conectar Scalyns ao ${clientName}</title>
   <style>
     :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f6f7f9; color: #18202b; }
@@ -28,15 +29,15 @@ export function connectPage(input: { requestId: string; tenantCode?: string; err
   <main>
     <div class="mark">S</div>
     <h1>${escapeHtml(input.title ?? "Conecte seu workspace")}</h1>
-    <p>Informe o código da sua instalação Scalyns para que o ChatGPT possa acessar os dados autorizados do workspace.</p>
+    <p>Informe o código da sua instalação Scalyns para que o ${clientName} possa acessar os dados autorizados do workspace.</p>
     ${error}
-    <form method="post" action="/oauth/authorize">
+    <form method="post" action="${escapeHtml(input.actionPath ?? "/oauth/authorize")}">
       <input type="hidden" name="request" value="${escapeHtml(input.requestId)}">
       <label for="tenant">Código do workspace</label>
       <input id="tenant" name="tenant" autocomplete="organization" placeholder="ex.: jsm" value="${escapeHtml(input.tenantCode ?? "")}" required>
       <button type="submit">Continuar para autorizar</button>
     </form>
-    <p class="hint">Você será direcionado para o login da sua instalação. Nenhuma senha é compartilhada com o ChatGPT.</p>
+    <p class="hint">Você será direcionado para o login da sua instalação. Nenhuma senha é compartilhada com o ${clientName}.</p>
   </main>
 </body>
 </html>`;

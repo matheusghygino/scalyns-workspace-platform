@@ -28,9 +28,11 @@ import { registerInternalJobRoutes } from "./modules/internal/internal-job.route
 import { registerOrganizationRoutes } from "./modules/organizations/organizations.routes.js";
 import { registerPeopleRoutes } from "./modules/people/people.routes.js";
 import { registerPipelineRoutes } from "./modules/pipelines/pipeline.routes.js";
+import { registerReconciliationRoutes } from "./modules/reconciliation/reconciliation.routes.js";
 import { registerRoleRoutes } from "./modules/roles/role.routes.js";
 import { registerSlackRoutes } from "./modules/slack/slack.routes.js";
 import { registerSmsMarketingRoutes } from "./modules/sms-marketing/sms-marketing.routes.js";
+import { registerSocialRoutes } from "./modules/social/social.routes.js";
 import { registerTeamRoutes } from "./modules/teams/team.routes.js";
 import { registerUserRoutes } from "./modules/users/user.routes.js";
 import { registerWorkspaceRoutes } from "./modules/workspaces/workspace.routes.js";
@@ -45,6 +47,7 @@ import { oauthDiscoveryMetadata, oauthProvider } from "./modules/oauth/oauth.pro
 import { registerAssistantQueryRoutes } from "./modules/assistant-query/assistant-query.routes.js";
 import { registerAssistantCommandRoutes } from "./modules/assistant-query/assistant-command.routes.js";
 import { registerAssistantRoutes } from "./modules/assistant/assistant.routes.js";
+import { apiRuntimeInfo, assistantContractResponse } from "./shared/runtime-info.js";
 
 interface CreateApiServerOptions {
   env: ApiEnv;
@@ -72,9 +75,18 @@ export function createApiServer({ env, logger }: CreateApiServerOptions) {
         service: "scalyns-api",
         uptimeSeconds: Math.round(process.uptime()),
         timestamp: new Date().toISOString(),
+        version: apiRuntimeInfo.version,
+        commit: apiRuntimeInfo.commit,
+        contractVersion: apiRuntimeInfo.contractVersion,
+        catalogHash: apiRuntimeInfo.catalogHash,
       };
 
       sendJson(response, 200, payload);
+      return;
+    }
+
+    if (request.url === "/assistant-contract" && request.method === "GET") {
+      sendJson(response, 200, assistantContractResponse());
       return;
     }
 
@@ -171,9 +183,11 @@ function createRouter(): Router {
   registerErpRoutes(router);
   registerPeopleRoutes(router);
   registerPipelineRoutes(router);
+  registerReconciliationRoutes(router);
   registerRoleRoutes(router);
   registerSlackRoutes(router);
   registerSmsMarketingRoutes(router);
+  registerSocialRoutes(router);
   registerTeamRoutes(router);
   registerUserRoutes(router);
   registerWorkRequestRoutes(router);

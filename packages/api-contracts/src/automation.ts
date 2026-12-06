@@ -3,6 +3,7 @@ import * as z from "zod/v4";
 export const automationTriggerTypes = [
   "lead.created",
   "lead.moved",
+  "lead.stage_dwell",
   "lead.status_changed",
   "lead.field_changed",
   "activity.completed",
@@ -46,6 +47,7 @@ export const automationTriggerInput = z.strictObject({
   pipelineId: id.optional(),
   stageId: id.optional(),
   fromStageId: id.optional(),
+  days: z.number().int().min(0).max(3650).optional(),
   status: z.enum(["won", "lost"]).optional(),
   activityType: z.string().max(60).optional(),
   channelId: id.optional(),

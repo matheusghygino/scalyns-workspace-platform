@@ -11,7 +11,7 @@ import { and, eq } from "drizzle-orm";
 import { createContact, listContacts } from "../contacts/contacts.service.js";
 import { validBusinessDate } from "../acquisition/acquisition-cycle.service.js";
 import {
-  archiveAllPipelineLeads, archiveLead, archiveLeadNote, archiveLeadSource, archivePipeline, archivePipelineTag, archiveStage, assertLeadAction, countVisibleLeads, createLead, createLeadNote, createLeadSource, createPipeline, createPipelineTag, createStage, getLead, getPipeline, listLeadSources, listLeadTags, listLeads, listPipelines, listStages, moveLead,
+  archiveAllPipelineLeads, archiveLead, archiveLeadNote, archiveLeadSource, archivePipeline, archivePipelineTag, archiveStage, assertLeadAction, countVisibleLeads, createLead, createLeadNote, createLeadSource, createPipeline, createPipelineTag, createStage, getLead, getPipeline, listLeadSources, listLeadTags, listLeads, listPipelines, listStages, moveLead, restoreLead,
   summarizePipelineLeads,
   updateLead, updateLeadNote, updateLeadSource, updatePipeline, updatePipelineTag, updateStage,
 } from "./pipeline.service.js";
@@ -319,6 +319,13 @@ export function registerPipelineRoutes(router: Router): void {
     const scope = await requireLeadPermission(context, "archive");
     await archiveLead(context.db, context.params.id!, { membershipId: context.workspace!.membership.id, scope, userId: context.auth!.user.id, workspaceId: context.workspace!.id });
     return { ok: true };
+  });
+
+  router.add("POST", "/leads/:id/restore", async (context) => {
+    await requireWorkspace(context);
+    const scope = await requireLeadPermission(context, "archive");
+    const lead = await restoreLead(context.db, context.params.id!, { membershipId: context.workspace!.membership.id, scope, userId: context.auth!.user.id, workspaceId: context.workspace!.id });
+    return { lead };
   });
 
   router.add("POST", "/leads/:id/notes", async (context) => {

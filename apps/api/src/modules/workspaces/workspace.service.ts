@@ -1,6 +1,6 @@
 import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { seedNativePipelines, invitations, membershipAppGrants, sessions, teams, users, workspaceApps, workspaceMemberships, workspaces, type db } from "@scalyns/db";
+import { seedNativePipelines, invitations, membershipAppGrants, reconciliationConfigs, sessions, teams, users, workspaceApps, workspaceMemberships, workspaces, type db } from "@scalyns/db";
 
 import { createAuditLog } from "../audit/audit.repository.js";
 import { copyDefaultRolesToWorkspace } from "./workspace.bootstrap.js";
@@ -59,6 +59,7 @@ export async function createWorkspace(database: typeof db, input: { name: string
     await d.insert(workspaceApps).values([{ appKey: "crm", workspaceId: workspace.id }, { appKey: "erp", workspaceId: workspace.id }]).onConflictDoNothing();
     await d.insert(membershipAppGrants).values(["crm", "erp"].map((appKey) => ({ appKey, grantedByMembershipId: membership.id, membershipId: membership.id, source: "bootstrap", workspaceId: workspace.id }))).onConflictDoNothing();
     await seedNativePipelines(d, workspace.id, membership.id);
+    await d.insert(reconciliationConfigs).values({ workspaceId: workspace.id, mode: "assisted", rules: {} }).onConflictDoNothing();
 
     await createAuditLog(d, {
       action: "workspace.create",

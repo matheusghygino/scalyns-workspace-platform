@@ -51,6 +51,10 @@ Os READMEs do worker e da raiz, além de planos antigos do Jobber, não represen
 - Flag `INTEGRATION_HUB_ENABLED` controla a superfície administrativa nova. Ela não desabilita os conectores nativos existentes.
 - Administração: `/integrations` sobre os serviços existentes. Dados de domínio e painéis de pipelines ficam no CRM.
 
+### Conciliação operacional nativa
+
+O motor de conciliação foi implementado sobre o mesmo PostgreSQL e worker. Ele persiste eventos antes do ACK, usa leases/deduplicação, mantém casos e receipts idempotentes e inicia em modo assistido. A arquitetura, limites e operação estão em [../reconciliation/architecture.md](../reconciliation/architecture.md) e [../reconciliation/operations.md](../reconciliation/operations.md). Jobber quotes passaram a ser importados como evidência comercial; o motor não as converte automaticamente em ganho, serviço realizado ou pagamento.
+
 ### Próximos incrementos
 
 - Mapeamentos: `(workspace, provider, connection, externalAccount, entityType, externalId)`; migração validada dos vínculos legados antes de múltiplas contas.

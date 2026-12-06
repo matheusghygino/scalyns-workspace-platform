@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS gateway_tenants (
 CREATE TABLE IF NOT EXISTS gateway_connections (
   id uuid PRIMARY KEY,
   tenant_id uuid NOT NULL REFERENCES gateway_tenants(id) ON DELETE CASCADE,
+  client_id text,
   scopes jsonb NOT NULL,
   tenant_access_token_encrypted text NOT NULL,
   tenant_refresh_token_encrypted text,
@@ -61,3 +62,4 @@ ALTER TABLE gateway_tenants ADD COLUMN IF NOT EXISTS api_base_url text;
 ALTER TABLE gateway_tenants ADD COLUMN IF NOT EXISTS api_resource_url text;
 ALTER TABLE gateway_tenants ADD COLUMN IF NOT EXISTS executor_client_id text;
 ALTER TABLE gateway_tenants ADD COLUMN IF NOT EXISTS executor_client_secret_encrypted text;
+ALTER TABLE gateway_connections ADD COLUMN IF NOT EXISTS client_id text;

@@ -7,7 +7,7 @@ const productPrefixes: Array<[ProductAppKey, readonly string[]]> = [
     "/email", "/sms", "/sms-marketing", "/automations", "/automation-runs", "/analytics", "/dashboard",
     "/dashboards", "/ai", "/connectors", "/fields", "/files", "/work-requests", "/work-request-boards",
     "/work-request-checklist", "/acquisition", "/lifecycle", "/people", "/people-feedbacks", "/team-feedbacks",
-    "/reconciliation",
+    "/reconciliation", "/social",
   ]],
   ["erp", ["/erp", "/v1"]],
 ];

@@ -2,21 +2,25 @@
 
 ## Implementation status
 
-Gateway `v0.2.0` implements the central executor in `apps/mcp-gateway`: tenant control plane, central OAuth broker, encrypted connection store, direct MCP execution and the legacy proxy mode. API `v1.14.0-rc.4` adds the separately scoped executor client. The gateway is deployed privately for the Scalyns tenant; JSM is the next direct-tenant pilot.
+Gateway `v0.6.0` implements the central executor in `apps/mcp-gateway`: tenant control plane, multi-client OAuth broker for pre-registered hosts, encrypted connection store, direct MCP execution and the legacy proxy mode. The tenant API provides the separately scoped executor client. The gateway is deployed privately for the Scalyns tenant; JSM is the next direct-tenant pilot.
 
-See [gateway-architecture.md](gateway-architecture.md), [gateway-tenant-onboarding.md](gateway-tenant-onboarding.md), [gateway-testing.md](gateway-testing.md) and [gateway-public-app.md](gateway-public-app.md).
+See [gateway-architecture.md](gateway-architecture.md), [gateway-tenant-onboarding.md](gateway-tenant-onboarding.md), [gateway-testing.md](gateway-testing.md), [gateway-public-app.md](gateway-public-app.md) and [n8n-connector.md](n8n-connector.md).
 
 ## Decision
 
-There is one public MCP endpoint and one ChatGPT connector:
+There is one public MCP endpoint shared by multiple pre-registered MCP hosts:
 
 ```text
-ChatGPT
+ChatGPT or n8n (HTTP Streamable)
   -> https://mcp.scalyns.cloud/mcp
   -> gateway executor
   -> tenant issuer and API
   -> tenant database
 ```
+
+The ChatGPT public client and the n8n confidential client are both configured in
+the gateway environment. Each host connection is bound to its client, tenant and
+workspace; a refresh token cannot be used by another client.
 
 Each customer keeps an isolated API, OAuth issuer and database. The tenant is resolved exclusively from the stored gateway connection; it is never selected by a model argument, caller header or tool input.
 

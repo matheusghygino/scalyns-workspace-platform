@@ -86,6 +86,14 @@ export function EmailSequences(props: { accounts: EmailAccount[]; canManage: boo
   const [importText, setImportText] = useState("");
   const [importDryRun, setImportDryRun] = useState(true);
   const [importResult, setImportResult] = useState<Array<{ eligible: boolean; leadId: string; reason: string | null }>>([]);
+  const [bulkSourcePipelineId, setBulkSourcePipelineId] = useState("");
+  const [bulkSourceStageId, setBulkSourceStageId] = useState("");
+  const [bulkTargetPipelineId, setBulkTargetPipelineId] = useState("");
+  const [bulkTargetStageId, setBulkTargetStageId] = useState("");
+  const [bulkSourceStages, setBulkSourceStages] = useState<Stage[]>([]);
+  const [bulkTargetStages, setBulkTargetStages] = useState<Stage[]>([]);
+  const [bulkDryRun, setBulkDryRun] = useState(true);
+  const [bulkResult, setBulkResult] = useState<{ candidates?: Array<{ daysInSourceStage: number; leadId: string; title: string }>; dryRun: boolean; enrolled?: number; moved?: number; results?: Array<{ enrolled: boolean; leadId: string; moved: boolean; reason: string | null }>; total: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
@@ -105,6 +113,14 @@ export function EmailSequences(props: { accounts: EmailAccount[]; canManage: boo
     if (!pipelineId) { setStages([]); return; }
     const result = await crmGet<{ stages: Stage[] }>(`/pipelines/${pipelineId}/stages`, props.workspaceId);
     setStages(result.stages ?? []);
+  }
+  async function loadBulkStages(pipelineId: string, target: "source" | "target") {
+    if (!pipelineId) {
+      if (target === "source") setBulkSourceStages([]); else setBulkTargetStages([]);
+      return;
+    }
+    const result = await crmGet<{ stages: Stage[] }>(`/pipelines/${pipelineId}/stages`, props.workspaceId);
+    if (target === "source") setBulkSourceStages(result.stages ?? []); else setBulkTargetStages(result.stages ?? []);
   }
   async function loadDetail(id: string) {
     if (!id) { setDetail(null); setDeliveries([]); setPreview([]); return; }
@@ -228,6 +244,28 @@ export function EmailSequences(props: { accounts: EmailAccount[]; canManage: boo
     } catch (caught) { setError(caught instanceof Error ? caught.message : "error"); }
     finally { setBusy(false); }
   }
+  async function moveStageLeads() {
+    if (!detail || !bulkSourcePipelineId || !bulkSourceStageId || !bulkTargetPipelineId || !bulkTargetStageId) {
+      setError(text("Select the source and destination stages.", "Selecione as etapas de origem e destino."));
+      return;
+    }
+    setBusy(true); setError(""); setSuccess(""); setBulkResult(null);
+    try {
+      const result = await crmWrite<typeof bulkResult>(`/marketing/sequences/${detail.id}/enrollments/from-stage`, props.workspaceId, "POST", {
+        dryRun: bulkDryRun,
+        sourcePipelineId: bulkSourcePipelineId,
+        sourceStageId: bulkSourceStageId,
+        targetPipelineId: bulkTargetPipelineId,
+        targetStageId: bulkTargetStageId,
+      });
+      setBulkResult(result);
+      if (!bulkDryRun) {
+        setSuccess(text(`${result?.moved ?? 0} cards moved; ${result?.enrolled ?? 0} enrolled.`, `${result?.moved ?? 0} cards movidos; ${result?.enrolled ?? 0} inscritos.`));
+        await loadDetail(detail.id);
+      }
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "error"); }
+    finally { setBusy(false); }
+  }
   async function retryDelivery(delivery: Delivery) {
     setBusy(true); setError("");
     try {
@@ -254,6 +292,7 @@ export function EmailSequences(props: { accounts: EmailAccount[]; canManage: boo
           {preview.length ? <div className="mt-3 max-h-48 overflow-auto rounded-lg border border-surface-border"><table className="w-full text-left text-xs"><thead className="bg-surface-canvas"><tr><th className="px-2 py-1">{text("Email", "E-mail")}</th><th className="px-2 py-1">{text("Result", "Resultado")}</th></tr></thead><tbody>{preview.map((row) => <tr className="border-t border-surface-border" key={row.enrollmentId}><td className="px-2 py-1">{row.email ?? "—"}</td><td className="px-2 py-1">{row.eligible ? text("Eligible", "Elegível") : row.reason}</td></tr>)}</tbody></table></div> : null}
           <div className="mt-4"><h3 className="text-sm font-semibold">{text("Deliveries", "Entregas")}</h3><div className="mt-2 max-h-64 overflow-auto rounded-lg border border-surface-border"><table className="w-full text-left text-xs"><thead className="bg-surface-canvas"><tr><th className="px-2 py-1">{text("Step", "Passo")}</th><th className="px-2 py-1">{text("Scheduled", "Agendado")}</th><th className="px-2 py-1">{text("Status", "Status")}</th><th className="px-2 py-1" /></tr></thead><tbody>{deliveries.map((delivery) => <tr className="border-t border-surface-border" key={delivery.id}><td className="px-2 py-1">D+{delivery.stepNo}</td><td className="px-2 py-1">{new Date(delivery.scheduledAt).toLocaleString()}</td><td className="px-2 py-1">{delivery.status}{delivery.errorCode ? ` · ${delivery.errorCode}` : ""}</td><td className="px-2 py-1 text-right">{props.canSend && ["unknown", "failed"].includes(delivery.status) ? <Button disabled={busy} onClick={() => void retryDelivery(delivery)} size="sm">{text("Retry", "Retentar")}</Button> : null}</td></tr>)}</tbody></table></div></div>
           <div className="mt-4"><h3 className="text-sm font-semibold">{text("Import / backfill", "Importar / backfill")}</h3><p className="mt-1 text-xs text-text-muted">{text("Paste lead IDs. Dry-run shows eligibility without creating enrollments.", "Cole IDs de leads. O dry-run mostra a elegibilidade sem criar inscrições.")}</p><Textarea className="mt-2" onChange={(event) => setImportText(event.target.value)} rows={3} value={importText} /><label className="mt-2 flex items-center gap-2 text-xs"><input checked={importDryRun} onChange={(event) => setImportDryRun(event.target.checked)} type="checkbox" />{text("Dry-run only", "Somente simulação")}</label><Button className="mt-2" disabled={busy} onClick={() => void importLeads()} size="sm">{importDryRun ? text("Preview import", "Simular importação") : text("Import enrollments", "Importar inscrições")}</Button>{importResult.length ? <div className="mt-2 max-h-40 overflow-auto text-xs">{importResult.map((row) => <div className="border-t border-surface-border py-1" key={row.leadId}>{row.leadId} · {row.eligible ? text("eligible", "elegível") : row.reason}</div>)}</div> : null}</div>
+          {props.canSend ? <div className="mt-4 rounded-lg border border-surface-border p-3"><h3 className="text-sm font-semibold">{text("Move a stage into this sequence", "Mover uma etapa para esta sequência")}</h3><p className="mt-1 text-xs text-text-muted">{text("Use a dry-run first. The live operation moves each card and then enrolls it using its original stage-entry date.", "Use a simulação primeiro. A operação real move cada card e o inscreve usando a data original de entrada na etapa.")}</p><div className="mt-3 grid gap-2 sm:grid-cols-2"><Field label={text("Source pipeline", "Pipeline de origem")}><Select value={bulkSourcePipelineId} onChange={(event) => { const pipelineId = event.target.value; setBulkSourcePipelineId(pipelineId); setBulkSourceStageId(""); void loadBulkStages(pipelineId, "source"); }}><option value="">{text("Select", "Selecione")}</option>{pipelines.map((pipeline) => <option key={pipeline.id} value={pipeline.id}>{pipeline.name}</option>)}</Select></Field><Field label={text("Source stage", "Etapa de origem")}><Select value={bulkSourceStageId} onChange={(event) => setBulkSourceStageId(event.target.value)}><option value="">{text("Select", "Selecione")}</option>{[...bulkSourceStages].sort((a, b) => a.order - b.order).map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</Select></Field><Field label={text("Destination pipeline", "Pipeline de destino")}><Select value={bulkTargetPipelineId} onChange={(event) => { const pipelineId = event.target.value; setBulkTargetPipelineId(pipelineId); setBulkTargetStageId(""); void loadBulkStages(pipelineId, "target"); }}><option value="">{text("Select", "Selecione")}</option>{pipelines.map((pipeline) => <option key={pipeline.id} value={pipeline.id}>{pipeline.name}</option>)}</Select></Field><Field label={text("Destination stage", "Etapa de destino")}><Select value={bulkTargetStageId} onChange={(event) => setBulkTargetStageId(event.target.value)}><option value="">{text("Select", "Selecione")}</option>{[...bulkTargetStages].sort((a, b) => a.order - b.order).map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}</Select></Field></div><label className="mt-3 flex items-center gap-2 text-xs"><input checked={bulkDryRun} onChange={(event) => setBulkDryRun(event.target.checked)} type="checkbox" />{text("Dry-run only", "Somente simulação")}</label><Button className="mt-2" disabled={busy || !bulkSourceStageId || !bulkTargetStageId} onClick={() => void moveStageLeads()} size="sm" variant={bulkDryRun ? "secondary" : "primary"}>{bulkDryRun ? text("Preview cards", "Simular cards") : text("Move and enroll cards", "Mover e inscrever cards")}</Button>{bulkResult ? <div className="mt-3 max-h-40 overflow-auto text-xs"><p>{bulkResult.total} {text("cards found", "cards encontrados")}{bulkResult.dryRun ? "" : ` · ${bulkResult.moved ?? 0} ${text("moved", "movidos")} · ${bulkResult.enrolled ?? 0} ${text("enrolled", "inscritos")}`}</p>{bulkResult.candidates?.map((row) => <div className="border-t border-surface-border py-1" key={row.leadId}>{row.title} · {row.daysInSourceStage} {text("days in stage", "dias na etapa")}</div>)}{bulkResult.results?.filter((row) => !row.enrolled).map((row) => <div className="border-t border-surface-border py-1" key={row.leadId}>{row.leadId} · {row.reason}</div>)}</div> : null}</div> : null}
         </Card> : <Card><p className="text-sm text-text-muted">{text("Select a sequence or create a new one.", "Selecione uma sequência ou crie uma nova.")}</p></Card>}
       </div>
     </div>

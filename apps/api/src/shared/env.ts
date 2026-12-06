@@ -30,6 +30,23 @@ const apiEnvSchema = z.object({
   META_APP_ID: z.string().optional().transform(emptyToUndefined),
   META_APP_SECRET: z.string().optional().transform(emptyToUndefined),
   META_REDIRECT_URI: z.string().optional().transform(emptyToUndefined).pipe(z.string().url().optional()),
+  META_SOCIAL_APP_ID: z.string().optional().transform(emptyToUndefined),
+  META_SOCIAL_APP_SECRET: z.string().optional().transform(emptyToUndefined),
+  META_SOCIAL_REDIRECT_URI: z.string().optional().transform(emptyToUndefined).pipe(z.string().url().optional()),
+  META_WEBHOOK_VERIFY_TOKEN: z.string().optional().transform(emptyToUndefined),
+  SOCIAL_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
+  SOCIAL_META_ENABLED: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
+  SOCIAL_MEDIA_STORAGE: z.enum(["local", "s3"]).default("local"),
+  SOCIAL_MEDIA_MAX_BYTES: z.coerce.number().int().positive().default(200 * 1024 * 1024),
+  SOCIAL_MEDIA_DIR: z.string().optional().transform(emptyToUndefined),
+  SOCIAL_MEDIA_PUBLIC_BASE_URL: z.string().optional().transform(emptyToUndefined).pipe(z.string().url().optional()),
+  SOCIAL_MEDIA_SIGNING_SECRET: z.string().optional().transform(emptyToUndefined),
+  SOCIAL_MEDIA_S3_ENDPOINT: z.string().optional().transform(emptyToUndefined).pipe(z.string().url().optional()),
+  SOCIAL_MEDIA_S3_REGION: z.string().optional().transform(emptyToUndefined),
+  SOCIAL_MEDIA_S3_BUCKET: z.string().optional().transform(emptyToUndefined),
+  SOCIAL_MEDIA_S3_ACCESS_KEY_ID: z.string().optional().transform(emptyToUndefined),
+  SOCIAL_MEDIA_S3_SECRET_ACCESS_KEY: z.string().optional().transform(emptyToUndefined),
+  SOCIAL_MEDIA_S3_FORCE_PATH_STYLE: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   SLACK_CLIENT_ID: z.string().optional().transform(emptyToUndefined),
   SLACK_CLIENT_SECRET: z.string().optional().transform(emptyToUndefined),
   SLACK_REDIRECT_URI: z.string().optional().transform(emptyToUndefined).pipe(z.string().url().optional()),
@@ -105,6 +122,23 @@ export interface ApiEnv {
   metaAppId?: string;
   metaAppSecret?: string;
   metaRedirectUri?: string;
+  metaSocialAppId?: string;
+  metaSocialAppSecret?: string;
+  metaSocialRedirectUri?: string;
+  metaWebhookVerifyToken?: string;
+  socialEnabled: boolean;
+  socialMetaEnabled: boolean;
+  socialMediaStorage: "local" | "s3";
+  socialMediaMaxBytes: number;
+  socialMediaDir: string;
+  socialMediaPublicBaseUrl?: string;
+  socialMediaSigningSecret?: string;
+  socialMediaS3Endpoint?: string;
+  socialMediaS3Region?: string;
+  socialMediaS3Bucket?: string;
+  socialMediaS3AccessKeyId?: string;
+  socialMediaS3SecretAccessKey?: string;
+  socialMediaS3ForcePathStyle: boolean;
   slackClientId?: string;
   slackClientSecret?: string;
   slackRedirectUri?: string;
@@ -186,6 +220,23 @@ export function loadApiEnv(env: NodeJS.ProcessEnv = process.env): ApiEnv {
     META_APP_ID: env.META_APP_ID,
     META_APP_SECRET: env.META_APP_SECRET,
     META_REDIRECT_URI: env.META_REDIRECT_URI,
+    META_SOCIAL_APP_ID: env.META_SOCIAL_APP_ID,
+    META_SOCIAL_APP_SECRET: env.META_SOCIAL_APP_SECRET,
+    META_SOCIAL_REDIRECT_URI: env.META_SOCIAL_REDIRECT_URI,
+    META_WEBHOOK_VERIFY_TOKEN: env.META_WEBHOOK_VERIFY_TOKEN,
+    SOCIAL_ENABLED: env.SOCIAL_ENABLED,
+    SOCIAL_META_ENABLED: env.SOCIAL_META_ENABLED,
+    SOCIAL_MEDIA_STORAGE: env.SOCIAL_MEDIA_STORAGE,
+    SOCIAL_MEDIA_MAX_BYTES: env.SOCIAL_MEDIA_MAX_BYTES,
+    SOCIAL_MEDIA_DIR: env.SOCIAL_MEDIA_DIR,
+    SOCIAL_MEDIA_PUBLIC_BASE_URL: env.SOCIAL_MEDIA_PUBLIC_BASE_URL,
+    SOCIAL_MEDIA_SIGNING_SECRET: env.SOCIAL_MEDIA_SIGNING_SECRET,
+    SOCIAL_MEDIA_S3_ENDPOINT: env.SOCIAL_MEDIA_S3_ENDPOINT,
+    SOCIAL_MEDIA_S3_REGION: env.SOCIAL_MEDIA_S3_REGION,
+    SOCIAL_MEDIA_S3_BUCKET: env.SOCIAL_MEDIA_S3_BUCKET,
+    SOCIAL_MEDIA_S3_ACCESS_KEY_ID: env.SOCIAL_MEDIA_S3_ACCESS_KEY_ID,
+    SOCIAL_MEDIA_S3_SECRET_ACCESS_KEY: env.SOCIAL_MEDIA_S3_SECRET_ACCESS_KEY,
+    SOCIAL_MEDIA_S3_FORCE_PATH_STYLE: env.SOCIAL_MEDIA_S3_FORCE_PATH_STYLE,
     SLACK_CLIENT_ID: env.SLACK_CLIENT_ID,
     SLACK_CLIENT_SECRET: env.SLACK_CLIENT_SECRET,
     SLACK_REDIRECT_URI: env.SLACK_REDIRECT_URI,
@@ -273,6 +324,23 @@ export function loadApiEnv(env: NodeJS.ProcessEnv = process.env): ApiEnv {
     metaAppId: parsed.META_APP_ID,
     metaAppSecret: parsed.META_APP_SECRET,
     metaRedirectUri: parsed.META_REDIRECT_URI,
+    metaSocialAppId: parsed.META_SOCIAL_APP_ID ?? parsed.META_APP_ID,
+    metaSocialAppSecret: parsed.META_SOCIAL_APP_SECRET ?? parsed.META_APP_SECRET,
+    metaSocialRedirectUri: parsed.META_SOCIAL_REDIRECT_URI ?? (parsed.NODE_ENV === "production" && parsed.PUBLIC_APP_URL ? `${parsed.PUBLIC_APP_URL.replace(/\/$/, "")}/api/social/oauth/meta/callback` : "http://localhost:4000/social/oauth/meta/callback"),
+    metaWebhookVerifyToken: parsed.META_WEBHOOK_VERIFY_TOKEN,
+    socialEnabled: parsed.SOCIAL_ENABLED,
+    socialMetaEnabled: parsed.SOCIAL_META_ENABLED,
+    socialMediaStorage: parsed.SOCIAL_MEDIA_STORAGE,
+    socialMediaMaxBytes: parsed.SOCIAL_MEDIA_MAX_BYTES,
+    socialMediaDir: parsed.SOCIAL_MEDIA_DIR ?? (parsed.NODE_ENV === "production" ? "/app/uploads/social-media" : ".social-media"),
+    socialMediaPublicBaseUrl: parsed.SOCIAL_MEDIA_PUBLIC_BASE_URL,
+    socialMediaSigningSecret: parsed.SOCIAL_MEDIA_SIGNING_SECRET ?? parsed.SECRETS_ENCRYPTION_KEY,
+    socialMediaS3Endpoint: parsed.SOCIAL_MEDIA_S3_ENDPOINT,
+    socialMediaS3Region: parsed.SOCIAL_MEDIA_S3_REGION,
+    socialMediaS3Bucket: parsed.SOCIAL_MEDIA_S3_BUCKET,
+    socialMediaS3AccessKeyId: parsed.SOCIAL_MEDIA_S3_ACCESS_KEY_ID,
+    socialMediaS3SecretAccessKey: parsed.SOCIAL_MEDIA_S3_SECRET_ACCESS_KEY,
+    socialMediaS3ForcePathStyle: parsed.SOCIAL_MEDIA_S3_FORCE_PATH_STYLE,
     slackClientId: parsed.SLACK_CLIENT_ID,
     slackClientSecret: parsed.SLACK_CLIENT_SECRET,
     slackRedirectUri: parsed.SLACK_REDIRECT_URI,

@@ -14,6 +14,7 @@ export const loginSchema = z.object({
 
 export const forgotPasswordSchema = z.object({
   email: z.string().email().transform((email) => email.toLowerCase()),
+  sourceApp: z.enum(["crm", "erp", "workspace"]).optional().default("workspace"),
 });
 
 export const resetPasswordSchema = z.object({

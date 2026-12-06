@@ -1,10 +1,12 @@
 import {
   acquisitionLeads, activities, aiActionApplications, aiAnalyses, aiReconciliationItems, aiReportItems,
   automationRuns, communicationCalls, communicationConversationParticipants, communicationConversations,
-  communicationIdentities, communicationMessages, contactEmails, contactPhones, contacts, crmAcquisitionRequests,
-  crmFileUploadReservations, crmFiles, crmServices, emailCampaignRecipients, emailEvents, emailMessages,
-  emailThreads, erpQuotes, jobberCrmLinks, jobberCrmOperations, leadContactLinks, leadNotes,
-  leadStageMovements, leadTags, leads, pipelineStages, pipelines, smsCampaignRecipients, workRequests, type db,
+  communicationIdentities, communicationMessages, contactAddresses, contactEmailPreferences, contactEmails,
+  contactPhones, contactSmsPreferences, contactTags, contacts, crmAcquisitionRequests, crmFileUploadReservations,
+  crmFiles, crmServices, emailCampaignRecipients, emailEvents, emailMessages, emailThreads, employees, erpCustomers,
+  erpQuotes, erpVendors, jobberCrmLinks, jobberCrmOperations, leadContactLinks, leadNotes,
+  leadStageMovements, leadTags, leads, pipelineStages, pipelines, reconciliationCases, reconciliationIdentityLinks,
+  smsCampaignRecipients, workRequests, type db,
 } from "@scalyns/db";
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { phoneMatchKey } from "../../shared/phone.js";
@@ -15,12 +17,13 @@ import { createAuditLog } from "../audit/audit.repository.js";
 type Actor = { membershipId: string; userId: string; workspaceId: string };
 const phoneLikeName = (value: string | null | undefined, phone?: string | null) => isTechnicalContactName(value, phone);
 
-type DuplicateLeadGroup = {
-  contactId: string;
-  contactName: string | null;
-  kind: "customer" | "sales";
-  leads: Array<{ id: string; pipelineId: string; pipelineName: string; stageId: string; stageName: string; status: string; title: string; createdAt: Date }>;
+type ExactOpportunityDuplicateGroup = {
+  primaryContactId: string;
   survivorLeadId: string;
+  leadIds: string[];
+  jobExternalIds: string[];
+  conversationExternalIds: string[];
+  evidence: Array<Record<string, unknown>>;
 };
 
 /** A read-only CRM reconciliation report: pipelines, duplicate identities, misclassified clients,
@@ -86,7 +89,19 @@ export async function reconciliationOverview(database: typeof db, workspaceId: s
   ];
   const phoneOnly = contactRows.filter((contact) => phoneLikeName(contact.fullName) && [...(phoneGroups.get(phoneMatchKey(contact.primaryPhone) ?? "") ?? [])].some((id) => id !== contact.id && !phoneLikeName(contactById.get(id)?.fullName)))
     .map((contact) => ({ id: contact.id, name: contact.fullName, phone: contact.primaryPhone }));
-  const leadDuplicates = duplicateLeadGroups(leadRows, pipelineRows, stageRows, contactById);
+  const leadById = new Map(leadRows.map((lead) => [lead.id, lead]));
+  const leadDuplicates = (await findExactOpportunityDuplicateGroups(database, workspaceId)).map((group) => ({
+    contactId: group.primaryContactId,
+    contactName: contactById.get(group.primaryContactId)?.fullName ?? null,
+    kind: "sales" as const,
+    survivorLeadId: group.survivorLeadId,
+    leads: group.leadIds.flatMap((id) => {
+      const lead = leadById.get(id);
+      return lead ? [{ id: lead.id, pipelineId: lead.pipelineId, pipelineName: pipelineRows.find((pipeline) => pipeline.id === lead.pipelineId)?.name ?? "", stageId: lead.stageId, stageName: stagesById.get(lead.stageId)?.name ?? "", status: lead.status, title: lead.title, createdAt: lead.createdAt }] : [];
+    }),
+    jobExternalIds: group.jobExternalIds,
+    conversationExternalIds: group.conversationExternalIds,
+  }));
 
   return {
     generatedAt: new Date().toISOString(),
@@ -102,87 +117,144 @@ export async function reconciliationOverview(database: typeof db, workspaceId: s
 
 /** Groups only cards that represent one current operational record. Closed Sales cards are
  * deliberately excluded: separate won/lost opportunities are commercial history, not duplicates. */
-function duplicateLeadGroups(
-  leadRows: Array<typeof leads.$inferSelect>,
-  pipelineRows: Array<typeof pipelines.$inferSelect>,
-  stageRows: Array<typeof pipelineStages.$inferSelect>,
-  contactById: Map<string, typeof contacts.$inferSelect>,
-): DuplicateLeadGroup[] {
-  const pipelineById = new Map(pipelineRows.map((pipeline) => [pipeline.id, pipeline]));
-  const stageById = new Map(stageRows.map((stage) => [stage.id, stage]));
-  const groups = new Map<string, typeof leadRows>();
+/** Only merge open opportunities that prove the exact same external event: the same primary
+ * contact AND the same Jobber job IDs AND the same Quo conversation IDs. Different jobs, quotes,
+ * conversations or absence of external evidence keep cards separate. */
+export async function findExactOpportunityDuplicateGroups(database: typeof db, workspaceId: string): Promise<ExactOpportunityDuplicateGroup[]> {
+  const leadRows = await database.select().from(leads).where(and(eq(leads.workspaceId, workspaceId), isNull(leads.archivedAt), eq(leads.status, "open"), eq(leads.recordKind, "opportunity"))).orderBy(asc(leads.createdAt));
+  const leadIds = leadRows.map((lead) => lead.id);
+  if (leadIds.length < 2) return [];
+  const [jobLinks, conversations] = await Promise.all([
+    database.select({ crmId: jobberCrmLinks.crmId, connectorConfigId: jobberCrmLinks.connectorConfigId, jobberEntity: jobberCrmLinks.jobberEntity, jobberId: jobberCrmLinks.jobberId }).from(jobberCrmLinks).where(and(eq(jobberCrmLinks.workspaceId, workspaceId), eq(jobberCrmLinks.crmEntity, "lead"), inArray(jobberCrmLinks.crmId, leadIds), inArray(jobberCrmLinks.jobberEntity, ["job", "visit"]))),
+    database.select({ leadId: communicationConversations.leadId, connectorConfigId: communicationConversations.connectorConfigId, provider: communicationConversations.provider, externalId: communicationConversations.externalId }).from(communicationConversations).where(and(eq(communicationConversations.workspaceId, workspaceId), inArray(communicationConversations.leadId, leadIds), isNull(communicationConversations.archivedAt))),
+  ]);
+  const external = new Map<string, { jobs: Set<string>; conversations: Set<string> }>();
+  const ensure = (leadId: string) => {
+    const current = external.get(leadId) ?? { jobs: new Set<string>(), conversations: new Set<string>() };
+    external.set(leadId, current);
+    return current;
+  };
+  for (const link of jobLinks) if (link.jobberEntity === "job") ensure(link.crmId).jobs.add(`${link.connectorConfigId}:${link.jobberId}`);
+  for (const conversation of conversations) if (conversation.leadId && conversation.provider === "quo") ensure(conversation.leadId).conversations.add(`${conversation.connectorConfigId}:${conversation.externalId}`);
+  for (const lead of leadRows) {
+    const current = ensure(lead.id);
+    const jobberConnectionId = typeof lead.customFields.jobberConnectionId === "string" ? lead.customFields.jobberConnectionId : null;
+    for (const value of [lead.customFields.jobberPrimaryJobId, lead.customFields.jobberJobId, ...(Array.isArray(lead.customFields.jobberJobIds) ? lead.customFields.jobberJobIds : [])]) if (typeof value === "string" && value) current.jobs.add(`${jobberConnectionId ?? "unknown"}:${value}`);
+    if (typeof lead.customFields.quoConversationId === "string" && lead.customFields.quoConversationId) current.conversations.add(`unknown:${lead.customFields.quoConversationId}`);
+  }
+  const byKey = new Map<string, typeof leadRows>();
   for (const lead of leadRows) {
     if (!lead.primaryContactId) continue;
-    const pipeline = pipelineById.get(lead.pipelineId);
-    const isSales = pipeline?.key === "sales" && lead.recordKind === "opportunity" && lead.status === "open";
-    const isCustomer = lead.recordKind === "customer" && ["follow_up", "re_engagement"].includes(pipeline?.key ?? "");
-    if (!isSales && !isCustomer) continue;
-    const key = `${isSales ? "sales" : "customer"}:${lead.primaryContactId}`;
-    groups.set(key, [...(groups.get(key) ?? []), lead]);
+    const ids = external.get(lead.id);
+    const jobs = [...(ids?.jobs ?? [])].sort();
+    const conversationIds = [...(ids?.conversations ?? [])].sort();
+    if (!jobs.length && !conversationIds.length) continue;
+    const key = `${lead.primaryContactId}\u0000${jobs.join(",")}\u0000${conversationIds.join(",")}`;
+    byKey.set(key, [...(byKey.get(key) ?? []), lead]);
   }
-
-  return [...groups.entries()].flatMap(([key, group]) => {
-    if (group.length < 2) return [];
-    const kind = key.startsWith("sales:") ? "sales" : "customer";
-    const sorted = [...group].sort((left, right) => {
-      if (kind === "sales") {
-        const stageDifference = (stageById.get(right.stageId)?.order ?? 0) - (stageById.get(left.stageId)?.order ?? 0);
-        if (stageDifference) return stageDifference;
-      }
-      if (kind === "customer") {
-        const activeDifference = Number(left.status === "lost") - Number(right.status === "lost");
-        if (activeDifference) return activeDifference;
-      }
-      return left.createdAt.getTime() - right.createdAt.getTime();
-    });
-    const survivor = sorted[0]!;
-    return [{
-      contactId: survivor.primaryContactId!,
-      contactName: contactById.get(survivor.primaryContactId!)?.fullName ?? null,
-      kind,
+  const groups: ExactOpportunityDuplicateGroup[] = [];
+  for (const [key, rows] of byKey) {
+    if (rows.length < 2) continue;
+    const [primaryContactId, jobsPart, conversationsPart] = key.split("\u0000");
+    const survivor = [...rows].sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id))[0]!;
+    groups.push({
+      primaryContactId: primaryContactId!,
       survivorLeadId: survivor.id,
-      leads: sorted.map((lead) => ({
-        id: lead.id,
-        pipelineId: lead.pipelineId,
-        pipelineName: pipelineById.get(lead.pipelineId)?.name ?? "",
-        stageId: lead.stageId,
-        stageName: stageById.get(lead.stageId)?.name ?? "",
-        status: lead.status,
-        title: lead.title,
-        createdAt: lead.createdAt,
-      })),
-    }];
+      leadIds: rows.map((lead) => lead.id).sort(),
+      jobExternalIds: jobsPart ? jobsPart.split(",") : [],
+      conversationExternalIds: conversationsPart ? conversationsPart.split(",") : [],
+      evidence: rows.map((lead) => ({ type: "lead", leadId: lead.id, title: lead.title, createdAt: lead.createdAt.toISOString(), jobExternalIds: [...(external.get(lead.id)?.jobs ?? [])].sort(), conversationExternalIds: [...(external.get(lead.id)?.conversations ?? [])].sort() })),
+    });
+  }
+  return groups;
+}
+
+export async function mergeOpportunityGroup(database: typeof db, workspaceId: string, leadIds: string[], actor: Actor) {
+  const uniqueIds = [...new Set(leadIds)];
+  if (uniqueIds.length < 2) return { archived: 0, merged: 0, survivorId: uniqueIds[0] ?? null };
+  return database.transaction(async (tx) => {
+    const transactional = tx as unknown as typeof db;
+    const current = await transactional.select().from(leads).where(and(eq(leads.workspaceId, workspaceId), inArray(leads.id, uniqueIds), isNull(leads.archivedAt), eq(leads.status, "open"))).orderBy(asc(leads.createdAt)).for("update");
+    if (current.length < 2) return { archived: 0, merged: 0, survivorId: current[0]?.id ?? null };
+    const groups = await findExactOpportunityDuplicateGroups(transactional, workspaceId);
+    const matched = groups.find((group) => uniqueIds.every((id) => group.leadIds.includes(id)));
+    if (!matched) throw badRequest("opportunity_exact_identity_not_proven");
+    const survivor = current.find((lead) => lead.id === matched.survivorLeadId) ?? current[0]!;
+    for (const duplicate of current.filter((lead) => lead.id !== survivor.id)) await mergeLeadInto(transactional, workspaceId, survivor, duplicate);
+    await createAuditLog(transactional, { action: "lead.exact_duplicates.merged", actorMembershipId: actor.membershipId, actorUserId: actor.userId, workspaceId, resourceType: "lead", resourceId: survivor.id, metadata: { archivedLeadIds: current.filter((lead) => lead.id !== survivor.id).map((lead) => lead.id), jobExternalIds: matched.jobExternalIds, conversationExternalIds: matched.conversationExternalIds } });
+    return { archived: current.length - 1, merged: current.length - 1, survivorId: survivor.id };
   });
 }
 
-/** Merge contacts whose normalized phone is identical. A named record always wins over a
- * phone-only fallback; otherwise the oldest record is kept. Links, conversations and service
- * history move to the survivor and the duplicate is archived. */
-export async function mergeDuplicateContacts(database: typeof db, workspaceId: string, actor: Actor) {
-  const [contactRows, phoneRows, emailRows] = await Promise.all([
-    database.select().from(contacts).where(and(eq(contacts.workspaceId, workspaceId), isNull(contacts.archivedAt))).orderBy(asc(contacts.createdAt)),
-    database.select({ contactId: contactPhones.contactId, phone: contactPhones.phone }).from(contactPhones).innerJoin(contacts, and(eq(contacts.id, contactPhones.contactId), eq(contacts.workspaceId, workspaceId), isNull(contacts.archivedAt))),
-    database.select({ contactId: contactEmails.contactId, email: contactEmails.email }).from(contactEmails).innerJoin(contacts, and(eq(contacts.id, contactEmails.contactId), eq(contacts.workspaceId, workspaceId), isNull(contacts.archivedAt))),
-  ]);
-  const groups = duplicateContactGroups(contactRows, phoneRows, emailRows);
-  const byId = new Map(contactRows.map((contact) => [contact.id, contact]));
-  let merged = 0, archived = 0;
-  for (const ids of groups) {
-    if (ids.length < 2) continue;
-    const sorted = [...ids].sort((a, b) => Number(phoneLikeName(byId.get(a)?.fullName, byId.get(a)?.primaryPhone)) - Number(phoneLikeName(byId.get(b)?.fullName, byId.get(b)?.primaryPhone)));
-    const survivor = byId.get(sorted[0]!)!;
-    for (const duplicateId of sorted.slice(1)) {
-      if (!byId.has(duplicateId)) continue;
-      await mergeContactInto(database, actor, survivor.id, duplicateId);
-      merged += 1; archived += 1;
-    }
+export type ExactContactDuplicateGroup = {
+  name: string;
+  email: string;
+  survivorId: string;
+  duplicateIds: string[];
+  conflicts: Array<{ contactId: string; reason: string }>;
+  evidence: Array<Record<string, unknown>>;
+};
+
+/** Exact identity only: normalized full name AND normalized primary e-mail must both match.
+ * Secondary e-mails, shared organizations and transitive phone/e-mail graphs never merge contacts. */
+export async function findExactContactDuplicateGroups(database: typeof db, workspaceId: string): Promise<ExactContactDuplicateGroup[]> {
+  const contactRows = await database.select().from(contacts).where(and(eq(contacts.workspaceId, workspaceId), isNull(contacts.archivedAt))).orderBy(asc(contacts.createdAt));
+  const byKey = new Map<string, Array<typeof contacts.$inferSelect>>();
+  for (const contact of contactRows) {
+    const name = normalizeContactName(contact.fullName);
+    const email = normalizeContactEmail(contact.primaryEmail);
+    if (!name || !email) continue;
+    const key = `${name}\u0000${email}`;
+    byKey.set(key, [...(byKey.get(key) ?? []), contact]);
   }
-  if (merged) await createAuditLog(database, { action: "contact.duplicates.merged", actorMembershipId: actor.membershipId, actorUserId: actor.userId, workspaceId, resourceType: "contact", metadata: { merged } });
+  const candidateIds = [...byKey.values()].filter((rows) => rows.length > 1).flatMap((rows) => rows.map((row) => row.id));
+  const external = await loadContactExternalIdentities(database, workspaceId, candidateIds);
+  const groups: ExactContactDuplicateGroup[] = [];
+  for (const [key, rows] of byKey) {
+    if (rows.length < 2) continue;
+    const [name, email] = key.split("\u0000");
+    const sorted = [...rows].sort((left, right) => Number(phoneLikeName(left.fullName, left.primaryPhone)) - Number(phoneLikeName(right.fullName, right.primaryPhone)) || left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id));
+    const survivor = sorted[0]!;
+    const conflicts: ExactContactDuplicateGroup["conflicts"] = [];
+    for (const duplicate of sorted.slice(1)) {
+      const reasons: string[] = [];
+      if (survivor.organizationId && duplicate.organizationId && survivor.organizationId !== duplicate.organizationId) reasons.push("different_organization");
+      const survivorExternal = external.get(survivor.id) ?? new Set<string>();
+      const duplicateExternal = external.get(duplicate.id) ?? new Set<string>();
+      if (survivorExternal.size && duplicateExternal.size && !sameStringSet(survivorExternal, duplicateExternal)) reasons.push("different_external_identity");
+      for (const reason of reasons) conflicts.push({ contactId: duplicate.id, reason });
+    }
+    groups.push({
+      name: name!,
+      email: email!,
+      survivorId: survivor.id,
+      duplicateIds: conflicts.length ? [] : sorted.slice(1).map((contact) => contact.id),
+      conflicts,
+      evidence: [
+        { type: "normalized_name", value: name },
+        { type: "primary_email", value: email },
+        ...sorted.map((contact) => ({ type: "contact", contactId: contact.id, createdAt: contact.createdAt.toISOString(), externalIds: [...(external.get(contact.id) ?? [])] })),
+      ],
+    });
+  }
+  return groups;
+}
+
+/** Merge only exact name + primary e-mail matches with no conflicting external identity. */
+export async function mergeDuplicateContacts(database: typeof db, workspaceId: string, actor: Actor) {
+  const groups = await findExactContactDuplicateGroups(database, workspaceId);
+  let merged = 0, archived = 0;
+  for (const group of groups) {
+    if (!group.duplicateIds.length) continue;
+    const result = await mergeContactGroup(database, workspaceId, [group.survivorId, ...group.duplicateIds], actor);
+    merged += result.merged;
+    archived += result.archived;
+  }
+  if (merged) await createAuditLog(database, { action: "contact.duplicates.merged", actorMembershipId: actor.membershipId, actorUserId: actor.userId, workspaceId, resourceType: "contact", metadata: { merged, archived } });
   return { merged, archived };
 }
 
-/** Explicitly merge a reviewed identity group. The caller supplies only contacts shown by
- * an exact phone/e-mail match; survivor selection remains deterministic and auditable. */
+/** Explicit merge still requires the same exact name and primary e-mail and no external conflict. */
 export async function mergeContactGroup(database: typeof db, workspaceId: string, contactIds: string[], actor: Actor) {
   const uniqueIds = [...new Set(contactIds)];
   if (uniqueIds.length < 2) return { archived: 0, merged: 0, survivorId: uniqueIds[0] ?? null };
@@ -191,45 +263,64 @@ export async function mergeContactGroup(database: typeof db, workspaceId: string
     const transactional = tx as unknown as typeof db;
     const rows = await transactional.select().from(contacts).where(and(eq(contacts.workspaceId, workspaceId), inArray(contacts.id, uniqueIds), isNull(contacts.archivedAt))).orderBy(asc(contacts.createdAt)).for("update");
     if (rows.length < 2) return { archived: 0, merged: 0, survivorId: rows[0]?.id ?? null };
-    const [phoneRows, emailRows] = await Promise.all([
-      transactional.select({ contactId: contactPhones.contactId, phone: contactPhones.phone }).from(contactPhones).where(inArray(contactPhones.contactId, rows.map((contact) => contact.id))),
-      transactional.select({ contactId: contactEmails.contactId, email: contactEmails.email }).from(contactEmails).where(inArray(contactEmails.contactId, rows.map((contact) => contact.id))),
-    ]);
-    const exactIdentity = duplicateContactGroups(rows, phoneRows, emailRows).some((group) => group.length === rows.length);
-    if (!exactIdentity) throw badRequest("contact_identity_not_proven");
-    const sorted = [...rows].sort((left, right) => Number(phoneLikeName(left.fullName, left.primaryPhone)) - Number(phoneLikeName(right.fullName, right.primaryPhone)));
-    const survivor = sorted[0]!;
-    for (const duplicate of sorted.slice(1)) await mergeContactInto(transactional, actor, survivor.id, duplicate.id);
-    await createAuditLog(transactional, { action: "contact.group.merged", actorMembershipId: actor.membershipId, actorUserId: actor.userId, workspaceId, resourceType: "contact", resourceId: survivor.id, metadata: { archivedContactIds: sorted.slice(1).map((contact) => contact.id) } });
-    return { archived: sorted.length - 1, merged: sorted.length - 1, survivorId: survivor.id };
+    const names = new Set(rows.map((contact) => normalizeContactName(contact.fullName)));
+    const emails = new Set(rows.map((contact) => normalizeContactEmail(contact.primaryEmail)));
+    if (names.size !== 1 || emails.size !== 1 || ![...names][0] || ![...emails][0]) throw badRequest("contact_exact_identity_not_proven");
+    const external = await loadContactExternalIdentities(transactional, workspaceId, rows.map((contact) => contact.id));
+    const survivor = [...rows].sort((left, right) => Number(phoneLikeName(left.fullName, left.primaryPhone)) - Number(phoneLikeName(right.fullName, right.primaryPhone)) || left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id))[0]!;
+    for (const duplicate of rows.filter((contact) => contact.id !== survivor.id)) {
+      if (survivor.organizationId && duplicate.organizationId && survivor.organizationId !== duplicate.organizationId) throw badRequest("contact_organization_conflict");
+      const survivorExternal = external.get(survivor.id) ?? new Set<string>();
+      const duplicateExternal = external.get(duplicate.id) ?? new Set<string>();
+      if (survivorExternal.size && duplicateExternal.size && !sameStringSet(survivorExternal, duplicateExternal)) throw badRequest("contact_external_identity_conflict");
+    }
+    for (const duplicate of rows.filter((contact) => contact.id !== survivor.id)) await mergeContactInto(transactional, actor, survivor.id, duplicate.id);
+    await createAuditLog(transactional, { action: "contact.group.merged", actorMembershipId: actor.membershipId, actorUserId: actor.userId, workspaceId, resourceType: "contact", resourceId: survivor.id, metadata: { archivedContactIds: rows.filter((contact) => contact.id !== survivor.id).map((contact) => contact.id), identity: "exact_name_primary_email" } });
+    return { archived: rows.length - 1, merged: rows.length - 1, survivorId: survivor.id };
   });
+}
+
+export function normalizeContactName(value: string | null | undefined): string | null {
+  const normalized = (value ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+  return normalized || null;
+}
+
+export function normalizeContactEmail(value: string | null | undefined): string | null {
+  const normalized = value?.trim().toLowerCase() ?? "";
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) ? normalized : null;
+}
+
+function sameStringSet(left: Set<string>, right: Set<string>) {
+  if (left.size !== right.size) return false;
+  for (const value of left) if (!right.has(value)) return false;
+  return true;
+}
+
+async function loadContactExternalIdentities(database: typeof db, workspaceId: string, contactIds: string[]) {
+  const result = new Map<string, Set<string>>();
+  if (!contactIds.length) return result;
+  const add = (contactId: string, value: string) => result.set(contactId, new Set([...(result.get(contactId) ?? []), value]));
+  const [jobberLinks, identityLinks, communicationRows] = await Promise.all([
+    database.select({ crmId: jobberCrmLinks.crmId, connectorConfigId: jobberCrmLinks.connectorConfigId, jobberId: jobberCrmLinks.jobberId }).from(jobberCrmLinks).where(and(eq(jobberCrmLinks.workspaceId, workspaceId), eq(jobberCrmLinks.crmEntity, "contact"), inArray(jobberCrmLinks.crmId, contactIds))),
+    database.select({ crmEntityId: reconciliationIdentityLinks.crmEntityId, connectorConfigId: reconciliationIdentityLinks.connectorConfigId, provider: reconciliationIdentityLinks.provider, externalEntityType: reconciliationIdentityLinks.externalEntityType, externalId: reconciliationIdentityLinks.externalId }).from(reconciliationIdentityLinks).where(and(eq(reconciliationIdentityLinks.workspaceId, workspaceId), eq(reconciliationIdentityLinks.crmEntityType, "contact"), inArray(reconciliationIdentityLinks.crmEntityId, contactIds))),
+    database.select({ contactId: communicationIdentities.contactId, connectorConfigId: communicationIdentities.connectorConfigId, provider: communicationIdentities.provider, externalId: communicationIdentities.externalId }).from(communicationIdentities).where(and(eq(communicationIdentities.workspaceId, workspaceId), inArray(communicationIdentities.contactId, contactIds))),
+  ]);
+  for (const link of jobberLinks) add(link.crmId, `jobber:${link.connectorConfigId}:${link.jobberId}`);
+  for (const link of identityLinks) add(link.crmEntityId, `${link.provider}:${link.connectorConfigId}:${link.externalEntityType}:${link.externalId}`);
+  for (const link of communicationRows) if (link.contactId) add(link.contactId, `${link.provider}:${link.connectorConfigId}:${link.externalId}`);
+  return result;
 }
 
 /** Consolidates duplicate operational cards after contact identities have been normalized.
  * The losing card is archived, while all operational links are moved to the survivor. */
 export async function mergeDuplicateLeads(database: typeof db, workspaceId: string, actor: Actor) {
-  const [leadRows, pipelineRows, stageRows, contactRows] = await Promise.all([
-    database.select().from(leads).where(and(eq(leads.workspaceId, workspaceId), isNull(leads.archivedAt))),
-    database.select().from(pipelines).where(and(eq(pipelines.workspaceId, workspaceId), isNull(pipelines.archivedAt))),
-    database.select().from(pipelineStages).where(and(eq(pipelineStages.workspaceId, workspaceId), isNull(pipelineStages.archivedAt))),
-    database.select().from(contacts).where(and(eq(contacts.workspaceId, workspaceId), isNull(contacts.archivedAt))),
-  ]);
-  const groups = duplicateLeadGroups(leadRows, pipelineRows, stageRows, new Map(contactRows.map((contact) => [contact.id, contact])));
+  const groups = await findExactOpportunityDuplicateGroups(database, workspaceId);
   let archived = 0;
-
   for (const group of groups) {
-    await database.transaction(async (tx) => {
-      const transactional = tx as unknown as typeof db;
-      const current = await transactional.select().from(leads).where(and(eq(leads.workspaceId, workspaceId), inArray(leads.id, group.leads.map((lead) => lead.id)), isNull(leads.archivedAt))).for("update");
-      const survivor = current.find((lead) => lead.id === group.survivorLeadId);
-      if (!survivor || current.length < 2) return;
-      for (const duplicate of current.filter((lead) => lead.id !== survivor.id)) {
-        await mergeLeadInto(transactional, workspaceId, survivor, duplicate);
-        archived += 1;
-      }
-    });
+    const result = await mergeOpportunityGroup(database, workspaceId, group.leadIds, actor);
+    archived += result.archived;
   }
-  if (archived) await createAuditLog(database, { action: "lead.duplicates.merged", actorMembershipId: actor.membershipId, actorUserId: actor.userId, workspaceId, resourceType: "lead", metadata: { archived, groups: groups.length } });
+  if (archived) await createAuditLog(database, { action: "lead.exact_duplicates.merged", actorMembershipId: actor.membershipId, actorUserId: actor.userId, workspaceId, resourceType: "lead", metadata: { archived, groups: groups.length } });
   return { archived, groups: groups.length, merged: archived };
 }
 
@@ -240,36 +331,6 @@ export async function reconcileDuplicateRecords(database: typeof db, workspaceId
   const contactsResult = await mergeDuplicateContacts(database, workspaceId, actor);
   const leadsResult = await mergeDuplicateLeads(database, workspaceId, actor);
   return { contactsMerged: contactsResult.merged, contactsArchived: contactsResult.archived, leadsMerged: leadsResult.merged, leadsArchived: leadsResult.archived, leadGroups: leadsResult.groups, namesNormalized };
-}
-
-function duplicateContactGroups(
-  contactRows: Array<typeof contacts.$inferSelect>,
-  phoneRows: Array<{ contactId: string; phone: string }>,
-  emailRows: Array<{ contactId: string; email: string }>,
-) {
-  const parent = new Map(contactRows.map((contact) => [contact.id, contact.id]));
-  const find = (id: string): string => {
-    const root = parent.get(id) ?? id;
-    if (root === id) return root;
-    const resolved = find(root); parent.set(id, resolved); return resolved;
-  };
-  const join = (left: string, right: string) => { const leftRoot = find(left), rightRoot = find(right); if (leftRoot !== rightRoot) parent.set(rightRoot, leftRoot); };
-  const identifiers = new Map<string, string>();
-  const add = (kind: "email" | "phone", value: string | null | undefined, contactId: string) => {
-    const normalized = kind === "phone" ? phoneMatchKey(value) : value?.trim().toLowerCase() || null;
-    if (!normalized) return;
-    const key = `${kind}:${normalized}`;
-    const prior = identifiers.get(key);
-    if (prior) join(prior, contactId); else identifiers.set(key, contactId);
-  };
-  for (const contact of contactRows) { add("phone", contact.primaryPhone, contact.id); add("email", contact.primaryEmail, contact.id); }
-  for (const row of phoneRows) add("phone", row.phone, row.contactId);
-  for (const row of emailRows) add("email", row.email, row.contactId);
-  const groups = new Map<string, string[]>();
-  for (const contact of contactRows) {
-    const root = find(contact.id); groups.set(root, [...(groups.get(root) ?? []), contact.id]);
-  }
-  return [...groups.values()].filter((ids) => ids.length > 1);
 }
 
 async function normalizeTechnicalContactNames(database: typeof db, workspaceId: string) {
@@ -353,15 +414,47 @@ function latest(left: Date | null, right: Date | null) {
 }
 
 async function mergeContactInto(database: typeof db, actor: Actor, survivorId: string, duplicateId: string) {
+  const now = new Date();
+  const [survivor, duplicate] = await Promise.all([
+    database.select().from(contacts).where(and(eq(contacts.workspaceId, actor.workspaceId), eq(contacts.id, survivorId))).limit(1),
+    database.select().from(contacts).where(and(eq(contacts.workspaceId, actor.workspaceId), eq(contacts.id, duplicateId))).limit(1),
+  ]);
   await database.update(contactPhones).set({ contactId: survivorId }).where(eq(contactPhones.contactId, duplicateId));
   await database.update(contactEmails).set({ contactId: survivorId }).where(eq(contactEmails.contactId, duplicateId));
+  await database.update(contactAddresses).set({ contactId: survivorId }).where(eq(contactAddresses.contactId, duplicateId));
+  const duplicateTags = await database.select({ tag: contactTags.tag }).from(contactTags).where(and(eq(contactTags.workspaceId, actor.workspaceId), eq(contactTags.contactId, duplicateId)));
+  if (duplicateTags.length) await database.insert(contactTags).values(duplicateTags.map((row) => ({ contactId: survivorId, workspaceId: actor.workspaceId, tag: row.tag }))).onConflictDoNothing();
+  await database.delete(contactTags).where(and(eq(contactTags.workspaceId, actor.workspaceId), eq(contactTags.contactId, duplicateId)));
   await database.update(leadContactLinks).set({ contactId: survivorId }).where(eq(leadContactLinks.contactId, duplicateId));
   await database.update(leads).set({ primaryContactId: survivorId }).where(and(eq(leads.workspaceId, actor.workspaceId), eq(leads.primaryContactId, duplicateId)));
-  await database.update(crmServices).set({ contactId: survivorId }).where(and(eq(crmServices.workspaceId, actor.workspaceId), eq(crmServices.contactId, duplicateId)));
+  await database.update(crmServices).set({ contactId: survivorId, updatedAt: now }).where(and(eq(crmServices.workspaceId, actor.workspaceId), eq(crmServices.contactId, duplicateId)));
   await database.update(crmAcquisitionRequests).set({ contactId: survivorId }).where(and(eq(crmAcquisitionRequests.workspaceId, actor.workspaceId), eq(crmAcquisitionRequests.contactId, duplicateId)));
-  await database.update(communicationConversations).set({ contactId: survivorId, updatedAt: new Date() }).where(and(eq(communicationConversations.workspaceId, actor.workspaceId), eq(communicationConversations.contactId, duplicateId)));
+  await database.update(acquisitionLeads).set({ crmContactId: survivorId, updatedAt: now }).where(and(eq(acquisitionLeads.workspaceId, actor.workspaceId), eq(acquisitionLeads.crmContactId, duplicateId)));
+  await database.update(communicationConversations).set({ contactId: survivorId, updatedAt: now }).where(and(eq(communicationConversations.workspaceId, actor.workspaceId), eq(communicationConversations.contactId, duplicateId)));
   await database.update(communicationConversationParticipants).set({ contactId: survivorId }).where(and(eq(communicationConversationParticipants.workspaceId, actor.workspaceId), eq(communicationConversationParticipants.contactId, duplicateId)));
+  await database.update(communicationIdentities).set({ contactId: survivorId, updatedAt: now }).where(and(eq(communicationIdentities.workspaceId, actor.workspaceId), eq(communicationIdentities.contactId, duplicateId)));
   await database.update(communicationMessages).set({ contactId: survivorId }).where(and(eq(communicationMessages.workspaceId, actor.workspaceId), eq(communicationMessages.contactId, duplicateId)));
   await database.update(communicationCalls).set({ contactId: survivorId }).where(and(eq(communicationCalls.workspaceId, actor.workspaceId), eq(communicationCalls.contactId, duplicateId)));
-  await database.update(contacts).set({ archivedAt: new Date(), updatedAt: new Date() }).where(and(eq(contacts.workspaceId, actor.workspaceId), eq(contacts.id, duplicateId)));
+  await database.update(activities).set({ contactId: survivorId, updatedAt: now }).where(and(eq(activities.workspaceId, actor.workspaceId), eq(activities.contactId, duplicateId)));
+  await database.update(workRequests).set({ contactId: survivorId, updatedAt: now }).where(and(eq(workRequests.workspaceId, actor.workspaceId), eq(workRequests.contactId, duplicateId)));
+  await database.update(reconciliationCases).set({ contactId: survivorId, updatedAt: now }).where(and(eq(reconciliationCases.workspaceId, actor.workspaceId), eq(reconciliationCases.contactId, duplicateId)));
+  await database.update(jobberCrmLinks).set({ crmId: survivorId, updatedAt: now }).where(and(eq(jobberCrmLinks.workspaceId, actor.workspaceId), eq(jobberCrmLinks.crmEntity, "contact"), eq(jobberCrmLinks.crmId, duplicateId)));
+  await database.update(reconciliationIdentityLinks).set({ crmEntityId: survivorId, updatedAt: now }).where(and(eq(reconciliationIdentityLinks.workspaceId, actor.workspaceId), eq(reconciliationIdentityLinks.crmEntityType, "contact"), eq(reconciliationIdentityLinks.crmEntityId, duplicateId)));
+  await Promise.all([
+    database.update(emailThreads).set({ contactId: survivorId, updatedAt: now }).where(and(eq(emailThreads.workspaceId, actor.workspaceId), eq(emailThreads.contactId, duplicateId))),
+    database.update(emailMessages).set({ contactId: survivorId, updatedAt: now }).where(and(eq(emailMessages.workspaceId, actor.workspaceId), eq(emailMessages.contactId, duplicateId))),
+    database.update(emailCampaignRecipients).set({ contactId: survivorId }).where(and(eq(emailCampaignRecipients.workspaceId, actor.workspaceId), eq(emailCampaignRecipients.contactId, duplicateId))),
+    database.update(emailEvents).set({ contactId: survivorId }).where(and(eq(emailEvents.workspaceId, actor.workspaceId), eq(emailEvents.contactId, duplicateId))),
+    database.update(contactEmailPreferences).set({ contactId: survivorId }).where(and(eq(contactEmailPreferences.workspaceId, actor.workspaceId), eq(contactEmailPreferences.contactId, duplicateId))),
+    database.update(smsCampaignRecipients).set({ contactId: survivorId, updatedAt: now }).where(and(eq(smsCampaignRecipients.workspaceId, actor.workspaceId), eq(smsCampaignRecipients.contactId, duplicateId))),
+    database.update(contactSmsPreferences).set({ contactId: survivorId }).where(and(eq(contactSmsPreferences.workspaceId, actor.workspaceId), eq(contactSmsPreferences.contactId, duplicateId))),
+    database.update(erpCustomers).set({ crmContactId: survivorId, updatedAt: now }).where(and(eq(erpCustomers.workspaceId, actor.workspaceId), eq(erpCustomers.crmContactId, duplicateId))),
+    database.update(erpVendors).set({ crmContactId: survivorId, updatedAt: now }).where(and(eq(erpVendors.workspaceId, actor.workspaceId), eq(erpVendors.crmContactId, duplicateId))),
+    database.update(erpQuotes).set({ sourceContactId: survivorId, updatedAt: now }).where(and(eq(erpQuotes.workspaceId, actor.workspaceId), eq(erpQuotes.sourceContactId, duplicateId))),
+    database.update(employees).set({ linkedContactId: survivorId, updatedAt: now }).where(and(eq(employees.workspaceId, actor.workspaceId), eq(employees.linkedContactId, duplicateId))),
+    database.update(aiReconciliationItems).set({ contactId: survivorId, updatedAt: now }).where(and(eq(aiReconciliationItems.workspaceId, actor.workspaceId), eq(aiReconciliationItems.contactId, duplicateId))),
+    database.update(aiReportItems).set({ contactId: survivorId, updatedAt: now }).where(and(eq(aiReportItems.workspaceId, actor.workspaceId), eq(aiReportItems.contactId, duplicateId))),
+  ]);
+  if (!survivor[0]?.organizationId && duplicate[0]?.organizationId) await database.update(contacts).set({ organizationId: duplicate[0].organizationId, updatedAt: now }).where(and(eq(contacts.workspaceId, actor.workspaceId), eq(contacts.id, survivorId)));
+  await database.update(contacts).set({ archivedAt: now, updatedAt: now }).where(and(eq(contacts.workspaceId, actor.workspaceId), eq(contacts.id, duplicateId)));
 }

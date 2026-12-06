@@ -585,6 +585,10 @@ export function readQuoApiKey(config: Record<string, unknown>, secretsEncryption
   return decryptSecret(stringValue(objectValue(config.quo).apiKey), secretsEncryptionKey);
 }
 
+export function readQuoWebhookKey(config: Record<string, unknown>, secretsEncryptionKey?: string) {
+  return decryptSecret(stringValue(objectValue(config.quo).webhookKey), secretsEncryptionKey);
+}
+
 export function readGoogleCalendarCredentials(
   config: Record<string, unknown>,
   env: {

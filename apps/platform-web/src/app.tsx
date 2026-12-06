@@ -22,6 +22,7 @@ export function App() {
   const [page, setPage] = useState<Page>(readPage);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [invitationToken, setInvitationToken] = useState(() => new URLSearchParams(window.location.search).get("invitation"));
+  const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get("reset"));
   const session = state.session;
   const workspace = session?.workspaces.find((entry) => entry.workspace.id === session.workspaceId)?.workspace;
 
@@ -60,10 +61,18 @@ export function App() {
     setInvitationToken(null);
   }
 
+  function clearReset() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("reset");
+    window.history.replaceState(null, "", url);
+    setResetToken(null);
+    void state.refresh();
+  }
+
   function openDialog(next: Dialog) { state.clearError(); setDialog(next); }
 
-  if (invitationToken || state.status === "anonymous") {
-    return <AuthPage error={state.error} invitationToken={invitationToken} onCancelInvitation={clearInvitation} onAuthenticated={async (id) => { clearInvitation(); await state.refresh(id); }} />;
+  if (resetToken || invitationToken || state.status === "anonymous") {
+    return <AuthPage error={state.error} invitationToken={invitationToken} resetToken={resetToken} onCancelInvitation={clearInvitation} onCancelReset={clearReset} onAuthenticated={async (id) => { clearInvitation(); await state.refresh(id); }} />;
   }
 
   if (state.status === "loading" || !session) {

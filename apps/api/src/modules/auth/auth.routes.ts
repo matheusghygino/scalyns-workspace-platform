@@ -32,7 +32,7 @@ export function registerAuthRoutes(router: Router): void {
   router.add("POST", "/auth/forgot-password", async (context) => {
     requireRateLimit(context.request, context.env, "auth.forgot-password");
     const input = forgotPasswordSchema.parse(await readJson(context.request, context.env.maxJsonBodyBytes));
-    await forgotPassword(context.db, input.email);
+    await forgotPassword(context.db, input, context.env);
     return { ok: true };
   });
 
